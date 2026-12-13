@@ -1,0 +1,84 @@
+<?php
+use App\Http\Controllers\Accounts;
+use App\Http\Controllers\CatalogController;
+use App\Http\Controllers\DeliveryPrintController;
+use App\Http\Controllers\FulfillmentController;
+use App\Http\Controllers\InvoiceController;
+use App\Http\Controllers\OrderController;
+use App\Http\Controllers\ProcurementReportController;
+use App\Http\Controllers\PurchasePlanController;
+use App\Http\Controllers\PurchaseStatisticsController;
+use App\Http\Controllers\SessionController;
+use App\Http\Controllers\SetupController;
+use App\Http\Controllers\Statements;
+use App\Http\Controllers\StaffController;
+use App\Http\Controllers\Supplier;
+use App\Http\Controllers\UpstreamSupplierController;
+use Illuminate\Support\Facades\Route;
+Route::get('/login',[SessionController::class,'login'])->name('login')->middleware('guest');
+Route::post('/login',[SessionController::class,'authenticate'])->middleware(['guest','throttle:8,1']);
+Route::post('/logout',[SessionController::class,'logout'])->middleware('auth');
+Route::get('/',[SessionController::class,'home'])->name('home')->middleware(['auth','role:admin,buyer,driver,finance,unit_finance']);
+Route::middleware(['auth','role:buyer'])->group(function () {
+    Route::get('/catalog',[CatalogController::class,'catalog']);
+    Route::post('/catalog/{id}/favorite',[CatalogController::class,'favorite'])->whereNumber('id');
+    Route::get('/plans',[PurchasePlanController::class,'index']);
+    Route::post('/plans',[PurchasePlanController::class,'save']);
+    Route::post('/plans/{id}/active',[PurchasePlanController::class,'setActive'])->whereNumber('id');
+    Route::post('/orders',[OrderController::class,'submit']);
+    Route::get('/orders',[OrderController::class,'orders']);
+    Route::post('/orders/{id}/change',[OrderController::class,'change'])->whereNumber('id');
+    Route::post('/orders/{id}/cancel',[OrderController::class,'cancel'])->whereNumber('id');
+});
+Route::middleware(['auth','role:admin,buyer,driver,finance'])->group(function () {
+    Route::get('/orders/{id}',[OrderController::class,'detail'])->whereNumber('id');
+    Route::get('/product-images/{file}',[CatalogController::class,'productImage'])
+        ->where('file','[a-f0-9-]{36}\.(?:jpg|jpeg|png|webp)');
+});
+Route::middleware(['auth','role:admin,finance,unit_finance'])->group(function () {
+    Route::get('/invoices',[InvoiceController::class,'invoices']);
+    Route::get('/invoices/statements/{id}/download',[InvoiceController::class,'downloadStatement'])->whereNumber('id');
+    Route::get('/invoices/{id}/download',[InvoiceController::class,'download'])->whereNumber('id');
+});
+Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
+    Route::get('/dashboard',[\App\Http\Controllers\DashboardController::class,'index']);
+    Route::get('/statistics',[PurchaseStatisticsController::class,'index']);
+    Route::get('/upstream-suppliers',[UpstreamSupplierController::class,'index']);
+    Route::post('/upstream-suppliers',[UpstreamSupplierController::class,'save']);
+    Route::post('/upstream-suppliers/{id}',[UpstreamSupplierController::class,'save'])->whereNumber('id');
+    Route::get('/supplier',[Supplier::class,'index']);
+    Route::post('/supplier/entities',[Supplier::class,'entity']);
+    Route::post('/supplier/assign',[Supplier::class,'assign']);
+    Route::post('/supplier/sites',[Supplier::class,'site']);
+    Route::post('/supplier/prices',[Supplier::class,'price']);
+    Route::get('/summary',[ProcurementReportController::class,'summary']);
+    Route::get('/export',[ProcurementReportController::class,'export']);
+    Route::get('/manage',[SetupController::class,'manage']);
+    Route::post('/units',[SetupController::class,'unit']);
+    Route::post('/products',[SetupController::class,'product']);
+    Route::post('/staff',[StaffController::class,'save']);
+    Route::post('/orders/{id}/driver',[StaffController::class,'assign'])->whereNumber('id');
+});
+Route::middleware(['auth','role:admin,driver'])->prefix('admin')->group(function () {
+    Route::get('/deliveries',[FulfillmentController::class,'index']);
+    Route::get('/deliveries/print',[DeliveryPrintController::class,'preview']);
+    Route::post('/deliveries/print/confirm',[DeliveryPrintController::class,'confirm']);
+    Route::post('/orders/{id}/dispatch',[FulfillmentController::class,'dispatch'])->whereNumber('id');
+    Route::get('/supplier/batches/{id}/document',[Supplier::class,'document'])->whereNumber('id');
+    Route::post('/orders/{id}/batches',[Supplier::class,'batch'])->whereNumber('id');
+    Route::post('/orders/{id}/batches/{batch}/remove',[Supplier::class,'removeBatch'])->whereNumber(['id','batch']);
+    Route::post('/orders/{id}/deliver',[FulfillmentController::class,'deliver'])->whereNumber('id');
+});
+Route::middleware(['auth','role:admin,finance'])->prefix('admin')->group(function () {
+    Route::get('/accounts',[Accounts::class,'index']);
+    Route::post('/receipts/{id}/void',[Accounts::class,'voidReceipt'])->whereNumber('id');
+    Route::get('/statements/{subject}',[Statements::class,'show'])->where('subject','(?:unit|entity)-[0-9]+');
+    Route::get('/statements/{subject}/export',[Statements::class,'export'])->where('subject','(?:unit|entity)-[0-9]+');
+    Route::post('/statements/{subject}/confirm',[Statements::class,'confirm'])->where('subject','(?:unit|entity)-[0-9]+');
+    Route::post('/statements/{id}/reopen',[Statements::class,'reopen'])->whereNumber('id');
+    Route::post('/statements/{id}/invoice',[Statements::class,'invoice'])->whereNumber('id');
+    Route::get('/statements/{id}/invoice',[Statements::class,'download'])->whereNumber('id');
+    Route::post('/receipts',[Accounts::class,'store']);
+    Route::post('/orders/{id}/lines/{line}/legacy-price',[FulfillmentController::class,'priceLegacyLine'])->whereNumber(['id','line']);
+    Route::post('/invoices',[InvoiceController::class,'upload']);
+});

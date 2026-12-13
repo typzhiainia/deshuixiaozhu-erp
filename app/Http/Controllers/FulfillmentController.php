@@ -1,0 +1,130 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\OperationLog;
+use App\Services\OrderRecords;
+use App\Services\Quantity;
+use App\Services\SupplementOrders;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class FulfillmentController
+{
+    public function index(Request $request)
+    {
+        $data = $request->validate([
+            'status' => 'nullable|in:submitted,dispatching,delivered,cancelled',
+            'day' => 'nullable|date_format:Y-m-d',
+            'unit_id' => 'nullable|integer|min:1',
+            'site' => 'nullable|string|max:100',
+            'settlement' => 'nullable|in:pending',
+            'supplements' => 'nullable|in:1',
+        ]);
+        $selectedStatus = $data['status'] ?? null;
+        $day = $data['day'] ?? null;
+        $visible = OrderRecords::visibleTo($request->user());
+        $units = (clone $visible)->join('units','units.id','=','orders.unit_id')
+            ->distinct()->orderBy('units.name')->pluck('units.name','units.id');
+        $sites = (clone $visible)->when($data['unit_id'] ?? null, fn ($q, $id) => $q->where('unit_id',$id))
+            ->whereNotNull('delivery_site_name')->distinct()->orderBy('delivery_site_name')->pluck('delivery_site_name');
+        $orders = OrderRecords::filterProgress($visible, $selectedStatus)
+            ->when($data['unit_id'] ?? null, fn ($q, $id) => $q->where('unit_id', $id))
+            ->when(isset($data['site']), fn ($q) => $q->where('delivery_site_name', $data['site']))
+            ->when(!empty($data['supplements']), fn ($query) => $query->whereNotNull('source_order_id'))
+            ->when(($data['settlement'] ?? null) === 'pending', fn ($query) => $query->where('status','delivered')->whereNull('statement_id'))
+            ->when($day, fn ($query) => $query->where('delivery_date', $day))
+            ->latest('delivery_date')->latest('id')->paginate(20)->withQueryString();
+
+        return view('portal', compact('orders', 'selectedStatus', 'day', 'units', 'sites') + ['page' => 'deliveries']);
+    }
+
+    public function dispatch(Request $request, int $id)
+    {
+        $data = $request->validate(['version' => 'required|integer|min:1']);
+        DB::transaction(function () use ($request, $id, $data) {
+            $order = OrderRecords::findFor($request->user(), $id, true);
+            OrderRecords::requireSubmittedVersion($order, $data['version']);
+            if ($order->dispatched_at) {
+                return;
+            }
+
+            $timestamp = now();
+            DB::table('orders')->whereId($id)->update([
+                'dispatched_at' => $timestamp, 'version' => $order->version + 1, 'updated_at' => $timestamp,
+            ]);
+            OperationLog::record($request->user()->id, '开始配送', $order->number, ['配送时间' => $timestamp->toDateTimeString()]);
+        }, 3);
+
+        return back()->with('message', '订单已进入配送。');
+    }
+
+    public function deliver(Request $request,int $id)
+    {
+        $data=$request->validate(['version'=>'required|integer|min:1','reason'=>'nullable|string|max:200',
+            'shortages'=>'nullable|array|max:500','shortages.*'=>'nullable|in:close,resend']);
+        $items=Quantity::fromRequest($request);
+        DB::transaction(function () use ($request,$id,$data,$items) {
+            $order=OrderRecords::findFor($request->user(),$id,true);
+            $correcting=$order->status==='delivered';
+            if ($correcting) {
+                if ($order->statement_id || (int)$order->version!==(int)$data['version'] || empty($data['reason'])) {
+                    throw ValidationException::withMessages(['reason'=>'请刷新页面并填写更正原因。已确认对账的订单须先重新打开账期。']);
+                }
+            } else {
+                OrderRecords::requireSubmittedVersion($order,$data['version']);
+            }
+            $lines=DB::table('order_lines')->where('order_id',$id)->where('requested','>',0)->get();
+            $batchTotals=DB::table('delivery_batches')->whereIn('order_line_id',$lines->pluck('id'))
+                ->groupBy('order_line_id')->selectRaw('order_line_id, SUM(quantity) AS total')->pluck('total','order_line_id');
+            $changes=[];
+            $remaining=[];
+            foreach ($lines as $line) {
+                if (!array_key_exists($line->id,$items)) throw ValidationException::withMessages(['items'=>'请填写每项实送数量，缺货填 0。']);
+                $actual=$items[$line->id];
+                if (($line->trace_required || $batchTotals->has($line->id)) && (int)($batchTotals[$line->id]??0)!==$actual) {
+                    throw ValidationException::withMessages(['items'=>$line->name.'的批次数量合计须与实送数量一致。']);
+                }
+                $action = null;
+                if ($order->source_order_id && $actual > $line->requested) {
+                    throw ValidationException::withMessages(['items' => $line->name.'的实送数量超过了待补数量。']);
+                }
+                if ($actual < $line->requested) {
+                    $action = $data['shortages'][$line->id] ?? null;
+                    if (!$action) {
+                        throw ValidationException::withMessages(['shortages' => $line->name.'少送，请选择本单结清或次日补送。']);
+                    }
+                    if ($action === 'resend') {
+                        $remaining[$line->product_id] = $line->requested - $actual;
+                    }
+                }
+                $changes[]=['差异处理'=>$action,'商品'=>$line->name,'订单行'=>$line->id,'原实送'=>$line->actual,'新实送'=>$actual];
+                DB::table('order_lines')->where('id',$line->id)->update(['actual'=>$actual,'shortage_action'=>$action]);
+            }
+            SupplementOrders::sync($order, $lines, $remaining, $request->user()->id);
+            DB::table('orders')->whereId($id)->update(['status'=>'delivered','delivered_at'=>$order->delivered_at??($correcting?null:now()),'version'=>$order->version+1,'updated_at'=>now()]);
+            OperationLog::record($request->user()->id,$correcting?'更正实送数量':'登记实送数量',$order->number,
+                ['数量（百分之一计量单位）'=>$changes,'原因'=>$data['reason']??'']);
+        },3);
+        return redirect('/orders/'.$id)->with('message','实送数量已保存。');
+    }
+
+    public function priceLegacyLine(Request $request, int $id, int $line)
+    {
+        $data=$request->validate(['price'=>'required','reason'=>'required|string|max:200']);
+        $price=Quantity::parse($data['price']);
+        DB::transaction(function () use ($request,$id,$line,$data,$price) {
+            $order=OrderRecords::findFor($request->user(),$id,true);
+            $item=DB::table('order_lines')->where('order_id',$id)->find($line);
+            abort_unless($item,404);
+            if ($order->statement_id || $order->status==='cancelled' || $item->price_cents!==null) {
+                throw ValidationException::withMessages(['price'=>'仅未撤销、未确认对账的历史待定价商品可补录原单价。']);
+            }
+            DB::table('order_lines')->whereId($line)->update(['price_cents'=>$price]);
+            OperationLog::record($request->user()->id,'补录历史订单单价',$order->number,
+                ['订单行'=>$line,'商品'=>$item->name,'原单价（分）'=>null,'补录单价（分）'=>$price,'依据'=>$data['reason']]);
+        },3);
+        return back()->with('message','历史订单原单价已补录。');
+    }
+}

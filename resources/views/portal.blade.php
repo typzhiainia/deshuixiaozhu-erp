@@ -1,0 +1,194 @@
+@php
+$user = auth()->user();
+$role = $user?->role;
+$admin = in_array($role, ['admin','driver','finance'], true);
+$canFulfill = $user?->canFulfill();
+$canSeePrices = $user?->canSeePrices();
+$canReadInvoices = $user?->canReadInvoices();
+$roleLabel = \App\Models\User::STAFF_ROLES[$role] ?? ($admin?'管理员端':'单位采购端');
+$status=['submitted'=>'已下单','delivered'=>'已完成','cancelled'=>'已撤单','dispatching'=>'配送中'];
+$titles=['dashboard'=>'工作台','login'=>'账号登录','catalog'=>'商品采购','plans'=>'采购计划','deliveries'=>'配送管理','upstream'=>'供应商管理','statistics'=>'采购统计','orders'=>'订单管理','detail'=>'订货详情','summary'=>'采购汇总','manage'=>'基础设置','accounts'=>'月度账款','supplier'=>'供货管理','statement'=>'月度对账单','invoices'=>$admin?'发票管理':'我的发票'];
+$navIcons=[
+'工作台'=>'<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10.5V20h13v-9.5"/><path d="M10 20v-5h4v5"/>',
+'采购汇总'=>'<path d="M4.5 19.5V10"/><path d="M10 19.5V5"/><path d="M15.5 19.5v-6"/><path d="M2.5 19.5h19"/>',
+'配送管理'=>'<path d="M2.5 6.5h11v9h-11z"/><path d="M13.5 10h3.8l3.2 3.2v2.3h-7"/><circle cx="6.8" cy="17.8" r="1.9"/><circle cx="17.2" cy="17.8" r="1.9"/>',
+'发票管理'=>'<path d="M6 2.8h8.5L19 7.3V21H6z"/><path d="M14.5 2.8v4.5H19"/><path d="M9 12h6.5M9 15.8h6.5"/>',
+'对账结算'=>'<rect x="4.5" y="2.8" width="15" height="18.4" rx="2"/><path d="M8.2 8h7.6M8.2 12h7.6M8.2 16h4.6"/>',
+'供应商管理'=>'<path d="M3 21h18"/><path d="M5 21V8.5L12 4l7 4.5V21"/><path d="M9.5 21v-4.5h5V21"/>',
+'采购统计'=>'<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5V12h8.5"/>',
+'合同与追溯'=>'<path d="M12 2.8 19 5.8v6c0 4.4-2.9 7.3-7 9.2-4.1-1.9-7-4.8-7-9.2v-6z"/><path d="M9 12l2.2 2.2L15.4 10"/>',
+'基础设置'=>'<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2.8M12 18.7v2.8M2.5 12h2.8M18.7 12h2.8M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
+'商品采购'=>'<circle cx="9.2" cy="20" r="1.7"/><circle cx="17" cy="20" r="1.7"/><path d="M2.8 4h2.6l2.3 11h10.5l2.3-8H6.9"/>',
+'采购计划'=>'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10.2h18"/>',
+'订单管理'=>'<path d="M8.5 6h12M8.5 12h12M8.5 18h12"/><path d="M3.6 6h.01M3.6 12h.01M3.6 18h.01"/>',
+'配送跟踪'=>'<path d="M2.5 6.5h11v9h-11z"/><path d="M13.5 10h3.8l3.2 3.2v2.3h-7"/><circle cx="6.8" cy="17.8" r="1.9"/><circle cx="17.2" cy="17.8" r="1.9"/><path d="M9 11h6"/>',
+'我的发票'=>'<path d="M6 2.8h8.5L19 7.3V21H6z"/><path d="M14.5 2.8v4.5H19"/><path d="M9 12h6.5M9 15.8h6.5"/>',
+];
+$navIcon=function($label)use($navIcons){
+    $paths=$navIcons[$label]??'<circle cx="12" cy="12" r="8"/>';
+    return '<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'.$paths.'</svg>';
+};
+$chevron='<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+$navGroups=$admin
+    ? [
+        ['label'=>'概览','items'=>[['/admin/dashboard','工作台']]],
+        ['label'=>'采购与履约','items'=>[['/admin/summary','采购汇总'],['/admin/deliveries','配送管理'],['/admin/supplier','合同与追溯']]],
+        ['label'=>'结算中心','items'=>[['/invoices','发票管理'],['/admin/accounts','对账结算']]],
+        ['label'=>'资源管理','items'=>[['/admin/upstream-suppliers','供应商管理'],['/admin/manage','基础设置']]],
+        ['label'=>'数据分析','items'=>[['/admin/statistics','采购统计']]],
+    ]
+    : [
+        ['label'=>'商品采购','items'=>[
+            ['/catalog','商品采购',['sub'=>['all'=>'全部商品','frequent'=>'常购清单','favorites'=>'我的收藏']]],
+            ['/plans','采购计划'],
+        ]],
+        ['label'=>'订单履约','items'=>[
+            ['/orders','订单管理'],
+            ['/orders','配送跟踪',['status'=>'dispatching']],
+        ]],
+
+    ];
+if ($role === 'driver') $navGroups = [['label'=>'采购与履约','items'=>[['/admin/deliveries','配送管理']]]];
+if ($role === 'finance') $navGroups = [['label'=>'结算中心','items'=>[['/admin/accounts','对账结算'],['/invoices','发票管理']]]];
+if ($role === 'unit_finance') $navGroups = [['label'=>'单位财务','items'=>[['/invoices','我的发票']]]];
+$isActive=function(string $path,array $options)use($page,$admin){
+    if (isset($options['status'])) {
+        return request()->is(ltrim($path,'/')) && request('status')===$options['status'];
+    }
+    if (!request()->is(ltrim($path,'/'), ltrim($path,'/').'/*')) return false;
+    if ($path==='/admin/accounts' && $page==='statement') return true;
+    if ($admin && $path==='/admin/deliveries' && $page==='detail') return true;
+    if ($path==='/orders' && request('status')) return false;
+    return true;
+};
+@endphp
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ $titles[$page] }} · {{ config('app.name') }}</title><link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/app.css?v=24"><script src="/assets/app.js?v=12" defer></script></head>
+<body class="{{ $page==='login'?'login-page':($admin?'admin-page':'buyer-page') }}{{ $page==='catalog'?' catalog-page':'' }}">
+@if($page==='login')
+@include('portal-pages.login')
+@else
+<aside class="workspace-sidebar" aria-label="系统导航">
+<a class="brand" href="/">
+<span class="brand-logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19.5C5 9.8 12 4.2 20.5 4.2c0 8.3-5.3 15.3-15.5 15.3z"/><path d="M5 19.5c3-6.3 7.2-10.4 12.5-12.5"/></svg></span>
+<span class="brand-text"><strong>{{ config('app.name') }}</strong><small>{{ $roleLabel }}</small></span>
+</a>
+<nav class="nav-groups" aria-label="主导航">
+@foreach($navGroups as $group)
+@php
+    $groupActive=false;
+    foreach ($group['items'] as $item) {
+        if ($isActive($item[0], $item[2] ?? [])) { $groupActive=true; break; }
+    }
+@endphp
+<section class="nav-group" data-nav-group data-open="true">
+<button type="button" class="nav-group-title" aria-expanded="true" data-nav-toggle>{{ $group['label'] }}{!! $chevron !!}</button>
+<div class="nav-group-items">
+@foreach($group['items'] as $item)
+@php
+    $path=$item[0]; $label=$item[1]; $options=$item[2] ?? [];
+    $active=$isActive($path,$options);
+    $href=$path.(isset($options['status'])?'?status='.$options['status']:'');
+@endphp
+<a href="{{ $href }}" @class(['selected'=>$active]) @if($active) aria-current="page" @endif>{!! $navIcon($label) !!}<span>{{ $label }}</span></a>
+@if(!empty($options['sub']))
+<div class="nav-subnav">
+    @foreach($options['sub'] as $key=>$title)
+        <a href="{{ $key==='all'?'/catalog':'/catalog?view='.$key }}" data-collection="{{ $key }}"
+            @if($page==='catalog' && ($collection??'all')===$key) aria-current="page" @endif>{{ $title }}</a>
+    @endforeach
+</div>
+@endif
+@endforeach
+</div>
+</section>
+@endforeach
+</nav>
+<footer class="sidebar-foot">
+<p class="foot-title">每日截单 {{ $workspace['cutoff'] }}</p>
+<p>送货日前一天 {{ $workspace['cutoff'] }} 截止下单</p>
+</footer>
+</aside>
+<header class="workspace-header">
+<div class="workspace-title">
+<span class="title-main">{{ config('app.name') }}</span>
+<svg class="title-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+<span class="title-sub">{{ trim(($workspace['unit'] ?? '').' '.$roleLabel) }}</span>
+</div>
+@if($role==='admin')
+<form class="workspace-search" action="/admin/dashboard#recent" role="search"><span class="search-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></span><input type="search" name="q" placeholder="搜索订单号、采购单位" aria-label="搜索订单号或采购单位" value="{{ $page==='dashboard' ? request('q') : '' }}"><button class="primary">搜索</button></form>
+@elseif($page==='catalog')
+<form class="workspace-search" role="search" data-catalog-search>
+    <span class="search-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></span>
+    <input type="search" placeholder="搜索商品名称或分类" aria-label="搜索商品名称或分类" data-search>
+    <button class="primary">搜索</button>
+</form>
+@endif
+<div class="header-tools">
+<details class="tool-pop" data-tool="notice">
+<summary class="icon-button" aria-label="通知"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8.5a6 6 0 1 0-12 0c0 5-2 6.5-2 6.5h16s-2-1.5-2-6.5"/><path d="M13.7 19a2 2 0 0 1-3.4 0"/></svg>@if($workspace['pending'])<span class="dot" aria-hidden="true"></span>@endif</summary>
+<div class="pop-body">
+<h2>通知</h2>
+@if($workspace['pending'])
+<a class="pop-item" href="{{ $admin?'/admin/deliveries?status=submitted':'/orders?status=dispatching' }}"><strong>{{ $workspace['pending'] }}</strong><span>{{ $workspace['pendingLabel'] }}</span></a>
+@else
+<p class="pop-empty">暂无待办。</p>
+@endif
+<p class="pop-note">每日 {{ $workspace['cutoff'] }} 截单，送货日前一天当天截止下单。</p>
+</div>
+</details>
+<details class="tool-pop" data-tool="help">
+<summary class="icon-button" aria-label="帮助"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.6a2.5 2.5 0 1 1 3.3 2.4c-.6.2-.9.8-.9 1.4v.4"/><path d="M12 17h.01"/></svg></summary>
+<div class="pop-body">
+<h2>操作指引</h2>
+<p class="pop-note">{{ match ($role) { 'driver'=>'从配送管理打开分配给你的订单，登记批次和实送数量。', 'finance','unit_finance'=>'从侧栏进入已授权的财务模块查看记录。', default=>'在商品目录填写订购数量，选定送货日期与收货点后提交采购清单。' } }}</p>
+<p class="pop-note">实送数量以送货单登记为准。@if($canReadInvoices)发票在「{{ $admin?'发票管理':'我的发票' }}」下载。@endif</p>
+</div>
+</details>
+<details class="tool-pop user-menu" data-tool="user">
+<summary class="user-trigger">
+<span class="user-avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1.4-3.6 4.2-5.5 7.5-5.5s6.1 1.9 7.5 5.5"/></svg></span>
+<span class="user-name">{{ auth()->user()->name }}</span>
+<svg class="title-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+</summary>
+<div class="pop-body">
+<h2>{{ auth()->user()->name }}</h2>
+<p class="pop-note">{{ trim(($workspace['unit'] ?? '').' '.$roleLabel) }}</p>
+<form method="post" action="/logout" class="pop-action">@csrf <button class="button wide">退出登录</button></form>
+</div>
+</details>
+</div>
+</header>
+<main @class(['shell','admin-module'=>$admin && $page!=='dashboard'])>
+@if(session('message'))<div class="alert" role="status">{{ session('message') }}</div>@endif
+@if($errors->any())<div class="alert error" role="alert">@foreach($errors->all() as $error)<div>{{ $error }}</div>@endforeach</div>@endif
+
+@if($page==='catalog')
+@include('portal-pages.catalog')
+@elseif(in_array($page,['orders','summary','deliveries'],true))
+@include('portal-pages.order-list')
+@elseif($page==='detail')
+@include('portal-pages.order-detail')
+@elseif($page==='supplier')
+@include('supplier')
+@elseif($page==='statement')
+@include('statement')
+@elseif($page==='accounts')
+@include('accounts')
+
+@elseif($page==='invoices')
+@include('portal-pages.invoices')
+@elseif($page==='plans')
+@include('portal-pages.plans')
+@elseif($page==='upstream')
+@include('portal-pages.upstream')
+@elseif($page==='dashboard')
+@include('portal-pages.dashboard')
+@elseif($page==='statistics')
+@include('portal-pages.statistics')
+@elseif($page==='manage')
+@include('portal-pages.manage')
+@endif
+</main>
+@endif
+</body></html>

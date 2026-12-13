@@ -1,0 +1,19 @@
+@page { size: A4 portrait; margin: 15mm; }
+body.admin-page { display: block; padding: 0; margin: 0; background: white; }
+body.admin-page > :not(main), .admin-module > :not(.delivery-slip) { display: none !important; }
+.admin-page main.shell { display: block; margin: 0; padding: 0; width: auto; max-width: none; }
+.delivery-slip { display: block !important; color: #111; font: 11pt/1.5 sans-serif; }
+.delivery-slip header { text-align: center; border-bottom: 1.5pt solid; }
+.delivery-slip h1 { margin: 0; font-size: 20pt; }
+.delivery-slip p { margin: 2mm 0; }
+.delivery-slip dl { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 2mm 4mm; margin: 5mm 0; }
+.delivery-slip dd { margin: 0; overflow-wrap: anywhere; }
+.delivery-slip .wide { grid-column: 2 / -1; }
+.delivery-slip table { display: table; width: 100%; min-width: 0; border-collapse: collapse; }
+.delivery-slip thead { display: table-header-group; }
+.delivery-slip tbody { display: table-row-group; }
+.delivery-slip tr { display: table-row; break-inside: avoid; }
+.delivery-slip th, .delivery-slip td { display: table-cell; border: 0.6pt solid #555; padding: 2mm; text-align: center; color: #111; background: white; white-space: normal; overflow-wrap: anywhere; }
+.delivery-slip td:nth-child(2) { text-align: left; }
+.delivery-slip .slip-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.delivery-slip footer { padding-top: 10mm; break-inside: avoid; }

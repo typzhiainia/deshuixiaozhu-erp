@@ -1,0 +1,46 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Support\Facades\DB;
+
+/**
+ * 顶部栏与侧边栏共用的上下文：单位名称、截单时间、待办数量。
+ * 采购端和管理端共用同一套骨架，保证两端的视觉与提示一致。
+ */
+class Workspace
+{
+    public static function context($user): array
+    {
+        if (!$user) {
+            return ['unit' => null, 'cutoff' => (string) config('procurement.cutoff'), 'pending' => 0, 'pendingLabel' => ''];
+        }
+
+        $admin = $user->role === 'admin';
+        $unit = null;
+        if (!$admin && $user->unit_id) {
+            $unit = DB::table('units')->where('id', $user->unit_id)->value('name');
+        }
+
+        if ($user->canFulfill()) {
+            $pending = OrderRecords::visibleTo($user)->where('status', 'submitted')->count();
+            $label = '待配送订单';
+        } elseif ($user->role === 'buyer') {
+            $pending = DB::table('orders')
+                ->where('unit_id', $user->unit_id)
+                ->whereIn('status', ['submitted', 'dispatching'])
+                ->count();
+            $label = '进行中的订单';
+        } else {
+            $pending = 0;
+            $label = '';
+        }
+
+        return [
+            'unit' => $unit,
+            'cutoff' => (string) config('procurement.cutoff'),
+            'pending' => $pending,
+            'pendingLabel' => $label,
+        ];
+    }
+}

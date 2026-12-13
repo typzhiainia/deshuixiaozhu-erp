@@ -1,0 +1,179 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\Billing;
+use App\Services\OperationLog;
+use App\Services\Workbook;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+class Statements
+{
+    public function show(Request $request, string $subject)
+    {
+        [$period, $name, $orders] = $this->context($request, $subject);
+        $statement = DB::table('statements')->where(compact('subject', 'period'))->first();
+        [$rows, $amount, $pending] = $statement
+            ? [json_decode($statement->snapshot, true, flags: JSON_THROW_ON_ERROR), (int) $statement->amount_cents, false]
+            : $this->details($orders);
+        $receipts = $statement ? DB::table('receipts')->where('period', $period)
+            ->where(function ($query) use ($statement, $subject) {
+                $query->where('statement_id', $statement->id);
+                if (str_starts_with($subject, 'unit-')) {
+                    $query->orWhere(fn ($q) => $q->whereNull('statement_id')->where('unit_id', substr($subject, 5)));
+                }
+            })->latest('id')->get() : collect();
+        $paid = $receipts->whereNull('voided_at')->sum('amount_cents');
+        return view('portal', compact('receipts', 'paid', 'subject', 'period', 'name', 'statement', 'rows', 'amount', 'pending') + ['page' => 'statement']);
+    }
+
+    public function export(Request $request, string $subject)
+    {
+        [$period, $name, $orders] = $this->context($request, $subject);
+        $statement = DB::table('statements')->where(compact('subject', 'period'))->first();
+        [$rows, $amount, $pending] = $statement
+            ? [json_decode($statement->snapshot, true, flags: JSON_THROW_ON_ERROR), (int) $statement->amount_cents, false]
+            : $this->details($orders);
+        $detail = [['送货日期','单位','收货点','订单号','商品','规格','计量单位','实送量','单价（元）','金额（元）']];
+        foreach ($rows as $row) {
+            $detail[] = [$row['day'], $row['unit'], $row['site'], $row['number'], $row['name'], $row['spec'], $row['measure'],
+                $row['quantity'] === null ? '待登记' : $row['quantity'] / 100, $row['price'] === null ? '待定价' : $row['price'] / 100,
+                $row['amount'] === null ? '待定价' : $row['amount'] / 100];
+        }
+        $summary = [['结算主体', $name], ['账期', $period], ['状态', $statement ? ($statement->invoice_path ? '已开票' : '已确认') : '待核对'],
+            [$pending ? '已计价部分（元）' : '应收合计（元）', $amount / 100]];
+        return response()->download(Workbook::make(['对账汇总' => $summary, '实送明细' => $detail]),
+            '月度对账单-'.$period.'.xlsx')->deleteFileAfterSend();
+    }
+
+    public function confirm(Request $request, string $subject)
+    {
+        [$period, $name, $orders, $kind, $id] = $this->context($request, $subject);
+        DB::transaction(function () use ($request, $subject, $period, $name, $orders, $kind, $id) {
+            DB::table($kind === 'entity' ? 'billing_entities' : 'units')->lockForUpdate()->find($id);
+            if (DB::table('statements')->where(compact('subject', 'period'))->lockForUpdate()->first()) return;
+
+            $eligible = (clone $orders)->where('status', '!=', 'cancelled')->lockForUpdate()->get(['id', 'status']);
+            [$rows, $amount, $pending] = $this->details($orders);
+            if (!$rows || $pending || $eligible->contains('status', 'submitted')) {
+                throw ValidationException::withMessages(['period' => '该账期须有实送记录，且所有有效订单均已完成并已定价。']);
+            }
+            $lines = DB::table('order_lines')->whereIn('order_id', $eligible->pluck('id'))->where('requested', '>', 0)
+                ->get(['id', 'actual', 'trace_required']);
+            $batchTotals = DB::table('delivery_batches')->whereIn('order_line_id', $lines->pluck('id'))
+                ->groupBy('order_line_id')->selectRaw('order_line_id, SUM(quantity) AS total')->pluck('total','order_line_id');
+            foreach ($lines as $line) {
+                if (($line->trace_required || $batchTotals->has($line->id)) && (int) ($batchTotals[$line->id] ?? 0) !== (int) $line->actual) {
+                    throw ValidationException::withMessages(['period' => '存在批次数量与实送数量不一致的订单，请先核对。']);
+                }
+            }
+            $statementId = DB::table('statements')->insertGetId(compact('subject', 'period', 'name') + [
+                'snapshot' => json_encode($rows, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+                'amount_cents' => $amount, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            DB::table('orders')->whereIn('id', $eligible->pluck('id'))->update(['statement_id' => $statementId]);
+            OperationLog::record($request->user()->id, '确认月度对账单', '对账单 #'.$statementId,
+                ['账期' => $period, '主体' => $name, '应收（分）' => $amount]);
+        }, 3);
+        return back()->with('message', '对账单已确认。');
+    }
+
+    public function reopen(Request $request, int $id)
+    {
+        $data = $request->validate(['reason' => 'required|string|max:200']);
+        DB::transaction(function () use ($request, $id, $data) {
+            $statement = DB::table('statements')->lockForUpdate()->find($id);
+            abort_unless($statement, 404);
+            if ($statement->invoice_path || DB::table('receipts')->where('statement_id', $id)->exists()) {
+                throw ValidationException::withMessages(['reason' => '已有发票或收款记录的对账单无法重新打开。']);
+            }
+            DB::table('orders')->where('statement_id', $id)->update(['statement_id' => null]);
+            DB::table('statements')->whereId($id)->delete();
+            OperationLog::record($request->user()->id, '重新打开账期', $statement->name, [
+                '原对账单' => $statement->id, '账期' => $statement->period,
+                '原应收（分）' => $statement->amount_cents, '原明细' => json_decode($statement->snapshot, true),
+                '原因' => $data['reason'],
+            ]);
+        }, 3);
+        return back()->with('message', '账期已重新打开。');
+    }
+
+    public function invoice(Request $request, int $id)
+    {
+        $data = $request->validate(['number' => 'required|string|max:80', 'amount' => 'required', 'pdf' => 'required|file|mimes:pdf|max:10240']);
+        $invoiceAmount = \App\Services\Quantity::parse($data['amount']);
+        $disk = Storage::disk('local');
+        $path = $request->file('pdf')->storeAs('statement-invoices', Str::uuid().'.pdf', 'local');
+        if (!$path) throw ValidationException::withMessages(['pdf' => '发票保存失败。']);
+        try {
+            DB::transaction(function () use ($request, $data, $id, $path, $invoiceAmount) {
+                $statement = DB::table('statements')->lockForUpdate()->find($id);
+                abort_unless($statement, 404);
+                if ($statement->invoice_path) {
+                    throw ValidationException::withMessages(['pdf' => '此对账单已关联发票。']);
+                }
+                DB::table('statements')->whereId($id)->update([
+                    'invoice_amount_cents' => $invoiceAmount, 'invoice_number' => $data['number'], 'invoice_path' => $path, 'updated_at' => now(),
+                ]);
+                OperationLog::record($request->user()->id, '关联统一发票', '对账单 #'.$id, ['发票号' => $data['number']]);
+            }, 3);
+        } catch (\Throwable $error) {
+            $disk->delete($path);
+            throw $error;
+        }
+        return back()->with('message', '发票已关联。');
+    }
+
+    public function download(int $id)
+    {
+        $path = DB::table('statements')->whereId($id)->value('invoice_path');
+        abort_unless($path && Storage::disk('local')->exists($path), 404);
+        return Storage::disk('local')->download($path, '对账发票-'.$id.'.pdf');
+    }
+
+    private function context(Request $request, string $subject): array
+    {
+        $data = $request->validate(['period' => 'required|date_format:Y-m']);
+        $period = $data['period'];
+        [$kind, $id] = explode('-', $subject);
+        $entity = DB::table($kind === 'entity' ? 'billing_entities' : 'units')->find($id);
+        abort_unless($entity, 404);
+        $start = Carbon::createFromFormat('!Y-m', $period);
+        $orders = DB::table('orders')->where('delivery_date', '>=', $start->toDateString())
+            ->where('delivery_date', '<', $start->copy()->addMonth()->toDateString());
+        if ($kind === 'entity') {
+            $orders->where('billing_entity_id', $id);
+        } else {
+            $orders->where('unit_id', $id)->whereNull('billing_entity_id');
+        }
+        return [$period, $entity->name, $orders, $kind, $id];
+    }
+
+    private function details($orders): array
+    {
+        $lines = (clone $orders)->where('orders.status', 'delivered')
+            ->join('order_lines as l', 'l.order_id', '=', 'orders.id')
+            ->where('l.requested', '>', 0)->orderBy('orders.delivery_date')->orderBy('orders.id')->orderBy('l.id')
+            ->get(['orders.delivery_date','orders.unit_name','orders.delivery_site_name','orders.number',
+                'l.name','l.spec','l.measure','l.actual','l.price_cents']);
+        $rows = [];
+        $total = 0;
+        $pending = false;
+        foreach ($lines as $line) {
+            $amount = Billing::line($line->price_cents, $line->actual);
+            $pending = $pending || $amount === null;
+            $total += $amount ?? 0;
+            $rows[] = [
+                'day' => $line->delivery_date, 'unit' => $line->unit_name, 'site' => $line->delivery_site_name ?? '',
+                'number' => $line->number, 'name' => $line->name, 'spec' => $line->spec, 'measure' => $line->measure,
+                'quantity' => $line->actual, 'price' => $line->price_cents, 'amount' => $amount,
+            ];
+        }
+        return [$rows, $total, $pending];
+    }
+}

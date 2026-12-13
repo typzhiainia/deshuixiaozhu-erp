@@ -1,0 +1,60 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\Billing;
+use App\Services\OrderRecords;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class DashboardController
+{
+    public function index(Request $request)
+    {
+        $filters = $request->validate(['days'=>'nullable|in:7,30,90','q'=>'nullable|string|max:100','status'=>'nullable|in:submitted,dispatching,delivered,cancelled']);
+        $days = (int) ($filters['days'] ?? 30);
+        $keyword = $filters['q'] ?? '';
+        $orders = OrderRecords::filterProgress(DB::table('orders'),$filters['status'] ?? null)
+            ->when($keyword !== '',fn($q)=>$q->where(fn($sub)=>$sub->whereLike('number','%'.$keyword.'%')->orWhereLike('unit_name','%'.$keyword.'%')))
+            ->latest('id')->limit(8)->get();
+        if ($request->headers->get('X-Dashboard-Fragment') === 'recent-orders') {
+            return response()->view('portal-pages.recent-orders', compact('orders','days','keyword'))
+                ->header('Cache-Control', 'private, no-store')
+                ->header('Vary', 'X-Dashboard-Fragment');
+        }
+
+        $today = now()->startOfDay();
+        $trend = [];
+        for ($i = $days - 1; $i >= 0; $i--) {
+            $trend[$today->copy()->subDays($i)->toDateString()] = [0,0];
+        }
+        $lines = DB::table('orders as o')->join('order_lines as l','l.order_id','=','o.id')
+            ->whereBetween('delivery_date',[array_key_first($trend),$today->toDateString()])
+            ->where('status','!=','cancelled')->select('delivery_date','status','l.requested','l.actual','l.price_cents')->cursor();
+        $missing = false;
+        foreach ($lines as $line) {
+            $missing = $missing || $line->price_cents === null;
+            $trend[$line->delivery_date][0] += Billing::line($line->price_cents,$line->requested) ?? 0;
+            if ($line->status === 'delivered') $trend[$line->delivery_date][1] += Billing::line($line->price_cents,$line->actual) ?? 0;
+        }
+        $progress = ['submitted'=>0,'dispatching'=>0,'delivered'=>0,'cancelled'=>0];
+        foreach (DB::table('orders')->where('delivery_date',$today->toDateString())->cursor() as $order) {
+            $progress[OrderRecords::progress($order)]++;
+        }
+        $prev = ['submitted'=>0,'dispatching'=>0,'delivered'=>0,'cancelled'=>0];
+        foreach (DB::table('orders')->where('delivery_date',$today->copy()->subDay()->toDateString())->cursor() as $order) {
+            $prev[OrderRecords::progress($order)]++;
+        }
+        $core = ['采购单位'=>DB::table('units')->count(),'上游供应商'=>DB::table('upstream_suppliers')->count(),
+            '在售商品'=>DB::table('products')->where('active',true)->whereNotNull('price_cents')->count(),
+            '商品分类'=>DB::table('products')->where('active',true)->distinct()->count('category')];
+        $pending = DB::table('orders')->where('status','submitted');
+        $tasks = ['待安排配送'=>(clone $pending)->whereNull('dispatched_at')->count(),'配送中待完成'=>(clone $pending)->whereNotNull('dispatched_at')->count(),
+            '待确认对账'=>DB::table('orders')->where('status','delivered')->whereNull('statement_id')->count()];
+        $ranking = DB::table('orders as o')->join('order_lines as l','l.order_id','=','o.id')->where('o.status','!=','cancelled')
+            ->whereBetween('o.delivery_date',[$today->copy()->subDays(29)->toDateString(),$today->toDateString()])
+            ->where('l.requested','>',0)->groupBy('l.product_id','l.name','l.measure')->selectRaw('l.name,l.measure,COUNT(*) as frequency,SUM(l.requested) as quantity')
+            ->orderByDesc('quantity')->orderByDesc('frequency')->orderBy('l.name')->limit(5)->get();
+        return view('portal',compact('trend','progress','prev','core','tasks','ranking','orders','days','missing','keyword')+['page'=>'dashboard']);
+    }
+}

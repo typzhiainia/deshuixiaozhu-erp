@@ -1,0 +1,403 @@
+<?php
+use App\Models\User;
+use Illuminate\Support\Facades\Artisan;
+Artisan::command('procurement:admin {username}',function () {
+    $username=$this->argument('username');
+    if (!preg_match('/^[a-zA-Z0-9_-]{1,60}$/D',$username) || User::where('username',$username)->exists()) {
+        $this->error('账号格式有误，或账号已经存在。');
+        return 1;
+    }
+    $p=$this->secret('管理员密码（10–72 字节）');
+    if (!is_string($p) || strlen($p)<10 || strlen($p)>72 || $p!==$this->secret('再次输入密码')) {
+        $this->error('两次密码须一致，长度 10–72 字节。');
+        return 1;
+    }
+    User::create(['username'=>$username,'name'=>'管理员','role'=>'admin','password'=>$p,'active'=>true]);
+    $this->info('管理员账号已创建。');
+    return 0;
+});
+
+Artisan::command('procurement:demo',function () {
+    if (!app()->environment('local') || config('database.default')!=='sqlite' || User::exists()) {
+        $this->error('演示数据仅可导入本地空 SQLite 数据库。');
+        return 1;
+    }
+    $password = bin2hex(random_bytes(12));
+    Illuminate\Support\Facades\DB::transaction(function () use ($password) {
+        $db=Illuminate\Support\Facades\DB::class;
+        User::create(['username'=>'demo-admin','name'=>'演示管理员','role'=>'admin','password'=>$password]);
+        foreach (['a'=>'鑫旺社区超市','b'=>'老街川菜馆'] as $key=>$name) {
+            $id=$db::table('units')->insertGetId(['name'=>$name,'contact'=>'值班采购员','phone'=>'000-00000000',
+                'address'=>$name.'收货区','created_at'=>now(),'updated_at'=>now()]);
+            User::create(['username'=>'demo-'.$key,'name'=>$name,'role'=>'buyer','unit_id'=>$id,'password'=>$password]);
+        }
+        foreach ([
+            ['东北珍珠米','大米','25kg 真空包装','斤',450],['稻花香米','大米','10kg 编织袋','斤',680],
+            ['泰国香米','大米','5kg 真空袋','斤',590],['特精小麦粉','面粉','25kg 袋装','斤',320],
+            ['中筋雪花粉','面粉','25kg 袋装','斤',348],['玉米面','杂粮','20kg 袋装','斤',300],
+            ['小米','杂粮','10kg 袋装','斤',650],['绿豆','杂粮','20kg 袋装','斤',780],
+            ['干粉丝','干货','500g 袋装','袋',880],['一级大豆油','食用油','5L 桶装','升',890],
+            ['菜籽油','食用油','5L 桶装','升',750],['压榨花生油','食用油','5L 桶装','升',1580],
+            ['加碘精制盐','调味品','500g 袋装','袋',150],['特级酱油','调味品','500ml 瓶装','瓶',800],
+            ['陈醋','调味品','500ml 瓶装','瓶',700],['十三香','调味品','45g 盒装','盒',560],
+            ['土豆','蔬菜','散装','斤',280],['番茄','蔬菜','散装','斤',450],
+            ['胡萝卜','蔬菜','散装','斤',320],['大白菜','蔬菜','散装','斤',180],
+            ['洋葱','蔬菜','散装','斤',250],['青椒','蔬菜','散装','斤',480],
+            ['茄子','蔬菜','散装','斤',380],['口蘑','蔬菜','散装','斤',980],
+            ['鸡蛋','蛋类','30 枚/盘','斤',1280],
+        ] as [$name,$category,$spec,$measure,$price]) {
+            $db::table('products')->insert(['name'=>$name,'category'=>$category,'spec'=>$spec,'measure'=>$measure,
+                'price_cents'=>$price,'image'=>null,'active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        }
+    });
+    $this->info("demo-admin、demo-a、demo-b 的本次演示密码：".$password);
+    return 0;
+});
+
+Artisan::command('procurement:demo-orders {--fresh : 清空演示订单后重新生成} {--days=40 : 生成最近多少天的历史订单}', function () {
+    if (!app()->environment('local')) {
+        $this->error('演示订单仅可在本机 local 环境生成。');
+        return 1;
+    }
+    mt_srand(20261129);
+    $db = Illuminate\Support\Facades\DB::class;
+
+    $products = $db::table('products')->where('active', true)->get();
+    if ($products->isEmpty()) {
+        $this->error('还没有在售商品，请先在「基础设置」中添加商品。');
+        return 1;
+    }
+
+    if ($this->option('fresh')) {
+        $demoUsers = $db::table('users')->where('username', 'like', 'demo-%')->pluck('id');
+        $stale = $db::table('orders')->whereIn('user_id', $demoUsers)->pluck('id');
+        $db::table('order_lines')->whereIn('order_id', $stale)->delete();
+        $db::table('orders')->whereIn('id', $stale)->delete();
+        $db::table('receipts')->where('note', '演示线下收款')->delete();
+        $db::table('operation_logs')->where('action', 'like', '演示%')->delete();
+        $this->info(sprintf('已清理 %d 笔旧演示订单。', $stale->count()));
+
+        // 清理旧演示单位及其关联数据（收货点、合同价、采购计划、收藏）
+        $oldUnitIds = $db::table('users')->whereIn('id', $demoUsers)->whereNotNull('unit_id')
+            ->distinct()->pluck('unit_id');
+        if ($oldUnitIds->isNotEmpty()) {
+            $db::table('delivery_sites')->whereIn('unit_id', $oldUnitIds)->delete();
+            $db::table('contract_prices')->whereIn('unit_id', $oldUnitIds)->delete();
+            $db::table('purchase_plans')->whereIn('unit_id', $oldUnitIds)->delete();
+            $db::table('product_favorites')->whereIn('user_id', $demoUsers)->delete();
+            $db::table('users')->whereIn('id', $demoUsers)->update(['unit_id' => null]);
+            $db::table('units')->whereIn('id', $oldUnitIds)->delete();
+        }
+        $db::table('billing_entities')->where('name', '机关联合食堂')->delete();
+    }
+
+    // 商品铺货：粮油店品类（大米、面粉、食用油、调料、蔬菜、蛋类）
+    // [名称, 分类, 规格, 单位, 单价(分), 是否批次追溯, 订购量下限, 上限]
+    $catalog = [
+        ['东北珍珠米', '大米', '25kg 真空包装', '斤', 450, true, 10000, 30000],
+        ['稻花香米', '大米', '10kg 编织袋', '斤', 680, true, 5000, 15000],
+        ['泰国香米', '大米', '5kg 真空袋', '斤', 590, false, 3000, 8000],
+        ['特精小麦粉', '面粉', '25kg 袋装', '斤', 320, true, 5000, 20000],
+        ['中筋雪花粉', '面粉', '25kg 袋装', '斤', 348, false, 5000, 20000],
+        ['玉米面', '杂粮', '20kg 袋装', '斤', 300, false, 2000, 10000],
+        ['小米', '杂粮', '10kg 袋装', '斤', 650, false, 1000, 8000],
+        ['绿豆', '杂粮', '20kg 袋装', '斤', 780, false, 2000, 10000],
+        ['干粉丝', '干货', '500g 袋装', '袋', 880, false, 200, 1500],
+        ['一级大豆油', '食用油', '5L 桶装', '升', 890, true, 2000, 10000],
+        ['菜籽油', '食用油', '5L 桶装', '升', 750, true, 2000, 10000],
+        ['压榨花生油', '食用油', '5L 桶装', '升', 1580, true, 1000, 5000],
+        ['加碘精制盐', '调味品', '500g 袋装', '袋', 150, false, 100, 800],
+        ['特级酱油', '调味品', '500ml 瓶装', '瓶', 800, false, 100, 1000],
+        ['陈醋', '调味品', '500ml 瓶装', '瓶', 700, false, 100, 1000],
+        ['十三香', '调味品', '45g 盒装', '盒', 560, false, 100, 600],
+        ['土豆', '蔬菜', '散装', '斤', 280, false, 1000, 10000],
+        ['番茄', '蔬菜', '散装', '斤', 450, true, 800, 8000],
+        ['胡萝卜', '蔬菜', '散装', '斤', 320, false, 800, 8000],
+        ['大白菜', '蔬菜', '散装', '斤', 180, false, 1000, 15000],
+        ['洋葱', '蔬菜', '散装', '斤', 250, false, 800, 10000],
+        ['青椒', '蔬菜', '散装', '斤', 480, false, 600, 6000],
+        ['茄子', '蔬菜', '散装', '斤', 380, false, 600, 6000],
+        ['口蘑', '蔬菜', '散装', '斤', 980, true, 400, 4000],
+        ['鸡蛋', '蛋类', '30 枚/盘', '斤', 1280, false, 500, 5000],
+    ];
+    $ranges = [];
+    foreach ($catalog as [$name, $category, $spec, $measure, $price, $trace, $low, $high]) {
+        $payload = [
+            'category' => $category, 'spec' => $spec, 'measure' => $measure,
+            'price_cents' => $price, 'trace_required' => $trace, 'active' => true, 'updated_at' => now(),
+        ];
+        $existing = $db::table('products')->where('name', $name)->first();
+        if ($existing) {
+            $productId = $existing->id;
+            $db::table('products')->where('id', $productId)->update($payload);
+        } else {
+            $productId = $db::table('products')->insertGetId($payload + [
+                'name' => $name, 'image' => null, 'created_at' => now(),
+            ]);
+        }
+        $ranges[$productId] = [$low, $high];
+    }
+    // 停用旧演示蔬菜（其余同名商品已在上方更新为粮油店规格）
+    $db::table('products')->where('name', '花菜')->update(['active' => false, 'updated_at' => now()]);
+    $products = $db::table('products')->where('active', true)->get();
+
+    // 采购单位与订货账号（粮油店下游客户）
+    $unitSeeds = [
+        ['name'=>'鑫旺社区超市','contact'=>'值班采购员','phone'=>'138-0000-1001','address'=>'城东新区文华路 88 号','username'=>'demo-a'],
+        ['name'=>'老街川菜馆','contact'=>'张采购','phone'=>'138-0000-1002','address'=>'城南农贸中心 B 库','username'=>'demo-b'],
+        ['name'=>'机关职工食堂','contact'=>'李采购','phone'=>'138-0000-1003','address'=>'高新园区后勤服务中心 C 座','username'=>'demo-c'],
+    ];
+    $units = [];
+    $createdAccounts = [];
+    $password = bin2hex(random_bytes(12));
+    foreach ($unitSeeds as $seed) {
+        $unit = $db::table('units')->where('name', $seed['name'])->first();
+        if (!$unit) {
+            $id = $db::table('units')->insertGetId([
+                'name'=>$seed['name'],'contact'=>$seed['contact'],'phone'=>$seed['phone'],
+                'address'=>$seed['address'],'created_at'=>now(),'updated_at'=>now(),
+            ]);
+            $unit = $db::table('units')->find($id);
+        }
+        $buyer = $db::table('users')->where('username', $seed['username'])->first();
+        if (!$buyer) {
+            $id = $db::table('users')->insertGetId([
+                'username'=>$seed['username'],'name'=>$seed['name'],'role'=>'buyer','unit_id'=>$unit->id,
+                'password'=>password_hash($password, PASSWORD_BCRYPT),'active'=>true,
+                'created_at'=>now(),'updated_at'=>now(),
+            ]);
+            $createdAccounts[] = $seed['username'];
+            $buyer = $db::table('users')->find($id);
+        } elseif ((int) $buyer->unit_id !== (int) $unit->id) {
+            // 单位重建后重新挂接订货账号
+            $db::table('users')->where('id', $buyer->id)->update(['unit_id' => $unit->id]);
+            $buyer = $db::table('users')->find($buyer->id);
+        }
+        $units[] = ['unit'=>$unit,'buyer'=>$buyer];
+    }
+
+    // 结算主体：超市与餐馆合并结算，职工食堂独立结算
+    $entityId = $db::table('billing_entities')->where('name', '鑫旺商贸连锁')->value('id');
+    if (!$entityId) {
+        $entityId = $db::table('billing_entities')->insertGetId(['name'=>'鑫旺商贸连锁']);
+    }
+    $db::table('units')->where('id', $units[0]['unit']->id)->update(['billing_entity_id'=>$entityId]);
+    $db::table('units')->where('id', $units[1]['unit']->id)->update(['billing_entity_id'=>$entityId]);
+    $db::table('units')->where('id', $units[2]['unit']->id)->update(['billing_entity_id'=>null]);
+
+    // 收货点
+    $siteSeeds = [
+        [$units[0]['unit']->id, '超市仓库收货口', '王收货', '138-0000-2001', '城东新区文华路 88 号后门'],
+        [$units[0]['unit']->id, '生鲜卖场暂存点', '赵收货', '138-0000-2002', '城东新区文华路 88 号 2 号门'],
+        [$units[1]['unit']->id, '餐馆后厨收货口', '陈收货', '138-0000-2003', '城南农贸中心 B 库 1 号门'],
+        [$units[2]['unit']->id, '职工食堂总仓', '刘收货', '138-0000-2004', '高新园区后勤服务中心 C 座'],
+    ];
+    foreach ($siteSeeds as [$unitId, $name, $contact, $phone, $address]) {
+        if (!$db::table('delivery_sites')->where('unit_id', $unitId)->where('name', $name)->exists()) {
+            $db::table('delivery_sites')->insert([
+                'unit_id'=>$unitId,'name'=>$name,'contact'=>$contact,'phone'=>$phone,
+                'address'=>$address,'active'=>true,
+            ]);
+        }
+    }
+
+    // 上游供应商（粮油货源）
+    foreach ([
+        ['东北稻米合作社', '大米', '孙经理', '139-1000-2001', '每日凌晨到货'],
+        ['金穗面业', '面粉杂粮', '周经理', '139-1000-2002', '合同价月结'],
+        ['本地油厂', '食用油', '吴经理', '139-1000-2003', '需批次凭证'],
+        ['城郊蔬菜合作社', '蔬菜', '郑经理', '139-1000-2004', '每日现摘现送'],
+    ] as [$name, $category, $contact, $phone, $note]) {
+        if (!$db::table('upstream_suppliers')->where('name', $name)->exists()) {
+            $db::table('upstream_suppliers')->insert([
+                'name'=>$name,'category'=>$category,'contact'=>$contact,'phone'=>$phone,'note'=>$note,
+                'active'=>true,'created_at'=>now(),'updated_at'=>now(),
+            ]);
+        }
+    }
+
+    // 清理旧的蔬菜类上游供应商
+    $db::table('upstream_suppliers')->whereIn('name', ['南方果蔬直供基地', '本地冷链配送中心'])->delete();
+
+    $products = $db::table('products')->where('active', true)->get();
+
+    // 合同价
+    $effectiveFrom = now()->subMonth()->startOfMonth()->toDateString();
+    foreach ($units as $entry) {
+        foreach ($products as $product) {
+            $price = $product->price_cents ?? 320;
+            $unitPrice = $product->id % 3 === 0 ? $price + 10 : $price;
+            $exists = $db::table('contract_prices')
+                ->where('unit_id', $entry['unit']->id)->where('product_id', $product->id)->where('effective_on', $effectiveFrom)->exists();
+            if (!$exists) {
+                $db::table('contract_prices')->insert([
+                    'unit_id'=>$entry['unit']->id,'product_id'=>$product->id,
+                    'effective_on'=>$effectiveFrom,'price_cents'=>$unitPrice,
+                ]);
+            }
+        }
+    }
+
+    // 采购计划与收藏：粮油店常购（米、面、油、蔬菜各一）
+    $firstBuyer = $units[0]['buyer'];
+    $planItems = [];
+    foreach (['大米', '面粉', '食用油', '蔬菜'] as $category) {
+        $product = $products->firstWhere('category', $category);
+        if ($product) {
+            $planItems[$product->id] = $ranges[$product->id][1] ?? 5000;
+        }
+    }
+    $db::table('purchase_plans')->where('unit_id', $units[0]['unit']->id)->delete();
+    $db::table('purchase_plans')->insert([
+        'unit_id'=>$units[0]['unit']->id,'name'=>'门店日常补货','weekday'=>null,
+        'items'=>json_encode($planItems, JSON_UNESCAPED_UNICODE),'active'=>true,
+        'created_at'=>now(),'updated_at'=>now(),
+    ]);
+    $db::table('product_favorites')->where('user_id', $firstBuyer->id)->delete();
+    foreach (['大米', '食用油', '蔬菜'] as $category) {
+        $product = $products->firstWhere('category', $category);
+        if ($product) {
+            $db::table('product_favorites')->insertOrIgnore(['user_id'=>$firstBuyer->id,'product_id'=>$product->id]);
+        }
+    }
+
+    // 订单
+    $days = max(7, (int) $this->option('days'));
+    $today = now()->startOfDay();
+    $orderCount = 0;
+    $lineCount = 0;
+    $batchCount = 0;
+    $lotSerial = 1;
+    foreach ($units as $entry) {
+        $unit = $entry['unit'];
+        $buyer = $entry['buyer'];
+        $sites = $db::table('delivery_sites')->where('unit_id', $unit->id)->where('active', true)->get();
+        $prices = $db::table('contract_prices')->where('unit_id', $unit->id)->get()->keyBy('product_id');
+        for ($offset = -$days; $offset <= 3; $offset++) {
+            $day = $today->copy()->addDays($offset);
+            if ($day->dayOfWeekIso === 0 && mt_rand(1, 100) <= 70) {
+                continue;
+            }
+            if (!in_array($offset, [-1, 0], true) && mt_rand(1, 100) > 72) {
+                continue;
+            }
+            $count = $offset === 0 ? mt_rand(3, 5) : ($offset > 0 ? mt_rand(1, 2) : mt_rand(1, 4));
+            for ($seq = 1; $seq <= $count; $seq++) {
+                if ($offset < 0) {
+                    $roll = mt_rand(1, 100);
+                    $status = $roll <= 8 ? 'cancelled' : ($roll <= 12 ? 'submitted' : 'delivered');
+                } elseif ($offset === 0) {
+                    $status = [1 => 'submitted', 2 => 'dispatching', 3 => 'delivered'][$seq]
+                        ?? (mt_rand(1, 100) <= 50 ? 'submitted' : 'delivered');
+                } else {
+                    $status = 'submitted';
+                }
+                $site = $sites->isNotEmpty() && mt_rand(1, 100) <= 70 ? $sites->random() : null;
+                $cutoff = App\Services\Schedule::cutoff($day->toDateString());
+                $createdAt = $cutoff->copy()->subHours(mt_rand(1, 40));
+                $orderId = $db::table('orders')->insertGetId([
+                    'unit_id'=>$unit->id,'user_id'=>$buyer->id,'submit_token'=>(string) Illuminate\Support\Str::uuid(),
+                    'number'=>'CG'.$day->format('ymd').strtoupper(Illuminate\Support\Str::random(12)),
+                    'delivery_date'=>$day->toDateString(),'cutoff_at'=>$cutoff->toDateTimeString(),
+                    'status'=>$status === 'dispatching' ? 'submitted' : $status,
+                    'unit_name'=>$unit->name,'contact'=>$site->contact ?? $unit->contact,'phone'=>$site->phone ?? $unit->phone,
+                    'address'=>$site->address ?? $unit->address,'delivery_site_name'=>$site->name ?? null,
+                    'billing_entity_id'=>$unit->billing_entity_id,
+                    'note'=>mt_rand(1, 100) <= 12 ? '大米整袋送，油按桶装' : '',
+                    'version'=>1,'created_at'=>$createdAt,'updated_at'=>$createdAt,
+                ]);
+                $orderCount++;
+                if ($status === 'dispatching') {
+                    $db::table('orders')->where('id', $orderId)->update([
+                        'dispatched_at'=>$day->copy()->setTime(6, mt_rand(30, 59))->toDateTimeString(),
+                    ]);
+                }
+                if ($status === 'delivered') {
+                    $db::table('orders')->where('id', $orderId)->update([
+                        'dispatched_at'=>$day->copy()->setTime(6, mt_rand(10, 50))->toDateTimeString(),
+                        'delivered_at'=>$day->copy()->setTime(8, mt_rand(0, 59))->toDateTimeString(),
+                    ]);
+                }
+
+                // 粮油店一单品类更多（米面油 + 蔬菜 + 调料）
+                $picked = $products->random(mt_rand(6, min(12, $products->count())));
+                foreach ($picked as $product) {
+                    [$low, $high] = $ranges[$product->id] ?? [500, 8000];
+                    $requested = mt_rand($low, $high);
+                    $actual = null;
+                    if ($status === 'delivered') {
+                        $actual = mt_rand(1, 100) <= 88 ? $requested : max(100, $requested - mt_rand(1, 60));
+                    } elseif ($status === 'dispatching') {
+                        $actual = mt_rand(1, 100) <= 70 ? $requested : null;
+                    }
+                    $price = $prices->get($product->id)->price_cents ?? $product->price_cents;
+                    if ($day->format('Y-m') !== now()->format('Y-m') && mt_rand(1, 100) <= 4) {
+                        $price = null;
+                    }
+                    $lineId = $db::table('order_lines')->insertGetId([
+                        'order_id'=>$orderId,'product_id'=>$product->id,'name'=>$product->name,'spec'=>$product->spec,
+                        'measure'=>$product->measure,'requested'=>$requested,'actual'=>$actual,'price_cents'=>$price,
+                        'trace_required'=>(bool) $product->trace_required,
+                    ]);
+                    $lineCount++;
+                    if ($product->trace_required && in_array($status, ['delivered', 'dispatching'], true) && $actual !== null) {
+                        $db::table('delivery_batches')->insert([
+                            'order_line_id'=>$lineId,
+                            'lot'=>'L'.$day->format('ymd').str_pad((string) $lotSerial++, 4, '0', STR_PAD_LEFT),
+                            'expires_on'=>$day->copy()->addDays(mt_rand(3, 10))->toDateString(),
+                            'quantity'=>$actual,
+                        ]);
+                        $batchCount++;
+                    }
+                }
+            }
+        }
+    }
+
+    // 收款记录（本月部分收款 + 历史账期）
+    $adminId = $db::table('users')->where('role', 'admin')->value('id');
+    $receiptCount = 0;
+    for ($back = 0; $back <= 3; $back++) {
+        $period = now()->subMonths($back)->format('Y-m');
+        $ratio = $back === 0 ? [40, 70] : [70, 95];
+        foreach ($units as $entry) {
+            $sum = 0;
+            foreach ($db::table('orders as o')->join('order_lines as l', 'l.order_id', '=', 'o.id')
+                ->where('o.unit_id', $entry['unit']->id)->where('o.status', 'delivered')
+                ->whereBetween('o.delivery_date', [$period.'-01', $period.'-31'])
+                ->get(['l.price_cents', 'l.actual']) as $line) {
+                $sum += App\Services\Billing::line($line->price_cents, $line->actual) ?? 0;
+            }
+            if ($sum <= 0) {
+                continue;
+            }
+            $db::table('receipts')->insert([
+                'unit_id'=>$entry['unit']->id,'user_id'=>$adminId,'period'=>$period,
+                'amount_cents'=>(int) ($sum * (mt_rand($ratio[0], $ratio[1]) / 100)),
+                'token'=>(string) Illuminate\Support\Str::uuid(),'note'=>'演示线下收款',
+                'created_at'=>$back === 0
+                    ? now()->startOfMonth()->addDays(mt_rand(2, 9))->toDateTimeString()
+                    : now()->subMonths($back)->startOfMonth()->addDays(12)->toDateTimeString(),
+            ]);
+            $receiptCount++;
+        }
+    }
+
+    // 操作日志
+    foreach ($db::table('orders')->where('status', 'delivered')->orderByDesc('id')->limit(6)->get() as $order) {
+        $db::table('operation_logs')->insert([
+            'user_id'=>$adminId,'action'=>'演示登记实送','target'=>$order->number,
+            'changes'=>json_encode(['实送数量'=>'已按实收数量登记','送货日期'=>$order->delivery_date], JSON_UNESCAPED_UNICODE),
+            'created_at'=>$order->delivered_at ?? now(),
+        ]);
+    }
+
+    $this->info(sprintf(
+        '演示数据已生成：订单 %d 笔，订单行 %d 行，批次 %d 个，收款 %d 笔。',
+        $orderCount, $lineCount, $batchCount, $receiptCount
+    ));
+    $this->info('商品清单已按粮油店品类铺货：大米、面粉、食用油、调味品、蔬菜、蛋类共 ' . count($catalog) . ' 种。');
+    if ($createdAccounts) $this->info(implode('、', $createdAccounts).' 的本次演示密码：'.$password);
+    return 0;
+});
+
