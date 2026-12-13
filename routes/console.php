@@ -87,6 +87,12 @@ Artisan::command('procurement:demo-orders {--fresh : 清空演示订单后重新
         $stale = $db::table('orders')->whereIn('user_id', $demoUsers)->pluck('id');
         $staleLines = $db::table('order_lines')->whereIn('order_id', $stale)->select('id');
         $db::table('stock_movements')->whereIn('order_line_id', $staleLines)->orWhere('note', 'like', '演示%')->delete();
+        if (\Illuminate\Support\Facades\Schema::hasTable('supplier_payments')) {
+            $db::table('supplier_payments')->where('note', 'like', '演示%')->delete();
+        }
+        if (\Illuminate\Support\Facades\Schema::hasTable('expenses')) {
+            $db::table('expenses')->where('note', 'like', '演示%')->delete();
+        }
         $db::table('order_lines')->whereIn('order_id', $stale)->delete();
         $db::table('orders')->whereIn('id', $stale)->delete();
         $db::table('receipts')->where('note', '演示线下收款')->delete();
@@ -513,9 +519,63 @@ Artisan::command('procurement:demo-orders {--fresh : 清空演示订单后重新
         }
     }
 
+    // 演示供应商付款与日常经营费用（V1.2）
+    $paymentCount = 0;
+    $expenseCount = 0;
+    if (\Illuminate\Support\Facades\Schema::hasTable('supplier_payments')) {
+        $apMovements = $db::table('stock_movements')
+            ->where('kind', 'purchase')
+            ->whereNotNull('supplier_id')
+            ->get(['supplier_id', 'value_cents', 'created_at']);
+        $apByKey = [];
+        foreach ($apMovements as $m) {
+            $key = $m->supplier_id.'|'.substr((string) $m->created_at, 0, 7);
+            $apByKey[$key] = ($apByKey[$key] ?? 0) + (int) $m->value_cents;
+        }
+        foreach ($apByKey as $key => $due) {
+            if ($due <= 0) continue;
+            [$sid, $pMonth] = explode('|', $key);
+            $payRatio = $pMonth === now()->format('Y-m') ? mt_rand(35, 65) : mt_rand(70, 95);
+            $payAmount = max(100, (int) round($due * ($payRatio / 100)));
+            $paidOn = \Illuminate\Support\Carbon::createFromFormat('!Y-m', $pMonth)->addDays(mt_rand(10, 24))->toDateString();
+            if ($paidOn > now()->toDateString()) {
+                $paidOn = now()->toDateString();
+            }
+            $db::table('supplier_payments')->insert([
+                'supplier_id' => (int) $sid, 'user_id' => $adminId, 'period' => $pMonth,
+                'paid_on' => $paidOn, 'amount_cents' => $payAmount, 'method' => '银行转账',
+                'token' => (string) Illuminate\Support\Str::uuid(), 'note' => '演示供应商打款',
+                'created_at' => now(),
+            ]);
+            $paymentCount++;
+        }
+    }
+    if (\Illuminate\Support\Facades\Schema::hasTable('expenses')) {
+        $expenseSeeds = [
+            ['车辆油费与运输', '中石化加油站', 120000, 180000, '演示配送车油费'],
+            ['冷库房租与水电', '园区物业', 280000, 350000, '演示冷库房租水电'],
+            ['分拣配送人工', '班组工资', 420000, 560000, '演示分拣配送人工'],
+            ['包装耗材', '包材批发部', 45000, 85000, '演示周转袋与胶带'],
+        ];
+        for ($back = 0; $back <= 1; $back++) {
+            $mStart = now()->subMonths($back)->startOfMonth();
+            foreach ($expenseSeeds as $idx => [$cat, $payee, $minC, $maxC, $note]) {
+                $day = $mStart->copy()->addDays(min(25, 3 + $idx * 6));
+                if ($day->gt(now())) $day = now();
+                $db::table('expenses')->insert([
+                    'user_id' => $adminId, 'category' => $cat, 'occurred_on' => $day->toDateString(),
+                    'amount_cents' => mt_rand($minC, $maxC), 'payee' => $payee,
+                    'token' => (string) Illuminate\Support\Str::uuid(), 'note' => $note,
+                    'created_at' => now(),
+                ]);
+                $expenseCount++;
+            }
+        }
+    }
+
     $this->info(sprintf(
-        '演示数据已生成：订单 %d 笔，订单行 %d 行，批次 %d 个，收款 %d 笔，库存流水 %d 条。',
-        $orderCount, $lineCount, $batchCount, $receiptCount, $movementCount
+        '演示数据已生成：订单 %d 笔，订单行 %d 行，批次 %d 个，收款 %d 笔，库存流水 %d 条，付款 %d 笔，费用 %d 笔。',
+        $orderCount, $lineCount, $batchCount, $receiptCount, $movementCount, $paymentCount, $expenseCount
     ));
     $this->info('商品清单已按粮油店品类铺货：大米、面粉、食用油、调味品、蔬菜、蛋类共 ' . count($catalog) . ' 种。');
     if ($createdAccounts) $this->info(implode('、', $createdAccounts).' 的本次演示密码：'.$password);

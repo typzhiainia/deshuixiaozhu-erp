@@ -1,5 +1,5 @@
 @php use App\Services\Billing; @endphp
-<div class="page-head"><div><h1>月度账款</h1><p>按送货月份汇总已完成订单的实送金额，线下收款归入所选账期。</p></div></div>
+<div class="page-head"><div><h1>月度账款</h1><p>按送货月份汇总已完成订单的实送金额，线下收款归入所选账期。</p></div><div class="page-head-actions"><a class="button" href="/admin/finance?tab=aging">跨期账龄分析</a></div></div>
 <form class="filter" method="get" action="/admin/accounts">
     <label>账期<input name="period" type="month" value="{{ $period }}" required></label>
     <button class="primary">查询</button>

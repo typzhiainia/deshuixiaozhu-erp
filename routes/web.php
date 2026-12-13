@@ -45,6 +45,8 @@ Route::middleware(['auth','role:admin,finance,unit_finance'])->group(function ()
 Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
     Route::post('/inventory',[\App\Http\Controllers\InventoryController::class,'store']);
     Route::get('/dashboard',[\App\Http\Controllers\DashboardController::class,'index']);
+    Route::get('/management',[\App\Http\Controllers\ManagementController::class,'index']);
+    Route::get('/management/export',[\App\Http\Controllers\ManagementController::class,'export']);
     Route::get('/statistics',[PurchaseStatisticsController::class,'index']);
     Route::get('/upstream-suppliers',[UpstreamSupplierController::class,'index']);
     Route::post('/upstream-suppliers',[UpstreamSupplierController::class,'save']);
@@ -54,6 +56,8 @@ Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
     Route::post('/supplier/assign',[Supplier::class,'assign']);
     Route::post('/supplier/sites',[Supplier::class,'site']);
     Route::post('/supplier/prices',[Supplier::class,'price']);
+    Route::get('/supplier/prices/export',[Supplier::class,'exportPrices']);
+    Route::post('/supplier/prices/import',[Supplier::class,'importPrices']);
     Route::get('/summary',[ProcurementReportController::class,'summary']);
     Route::get('/export',[ProcurementReportController::class,'export']);
     Route::get('/manage',[SetupController::class,'manage']);
@@ -80,6 +84,12 @@ Route::middleware(['auth','role:admin,driver'])->prefix('admin')->group(function
 Route::middleware(['auth','role:admin,finance'])->prefix('admin')->group(function () {
     Route::get('/inventory',[\App\Http\Controllers\InventoryController::class,'index']);
     Route::get('/inventory/export',[\App\Http\Controllers\InventoryController::class,'export']);
+    Route::get('/finance',[\App\Http\Controllers\FinanceController::class,'index']);
+    Route::get('/finance/export',[\App\Http\Controllers\FinanceController::class,'export']);
+    Route::post('/supplier-payments',[\App\Http\Controllers\FinanceController::class,'storePayment']);
+    Route::post('/supplier-payments/{id}/void',[\App\Http\Controllers\FinanceController::class,'voidPayment'])->whereNumber('id');
+    Route::post('/expenses',[\App\Http\Controllers\FinanceController::class,'storeExpense']);
+    Route::post('/expenses/{id}/void',[\App\Http\Controllers\FinanceController::class,'voidExpense'])->whereNumber('id');
     Route::get('/accounts',[Accounts::class,'index']);
     Route::post('/receipts/{id}/void',[Accounts::class,'voidReceipt'])->whereNumber('id');
     Route::get('/statements/{subject}',[Statements::class,'show'])->where('subject','(?:unit|entity)-[0-9]+');

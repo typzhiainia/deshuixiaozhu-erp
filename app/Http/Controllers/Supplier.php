@@ -3,9 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Services\OperationLog;
+use App\Services\ProductOrder;
 use App\Services\Quantity;
+use App\Services\Workbook;
 use Illuminate\Http\Request;
 use App\Services\OrderRecords;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -21,11 +24,13 @@ class Supplier
             'actor' => 'nullable|string|max:80',
             'target' => 'nullable|string|max:120',
             'lot' => 'nullable|string|max:80',
+            'unit_id' => 'nullable|integer|exists:units,id',
         ]);
         $lot = $data['lot'] ?? null;
+        $selectedUnit = isset($data['unit_id']) ? (int) $data['unit_id'] : null;
         $activeTab = $data['tab']
             ?? ($lot !== null || $request->has('batch_page') ? 'batches'
-            : ($request->has('price_page') ? 'prices'
+            : ($request->has('price_page') || $selectedUnit !== null ? 'prices'
             : ($request->has('log_page') ? 'logs' : 'entities')));
 
         $tabCounts = [
@@ -52,7 +57,8 @@ class Supplier
         $prices = $activeTab === 'prices'
             ? DB::table('contract_prices as c')->join('units as u', 'u.id', '=', 'c.unit_id')
                 ->join('products as p', 'p.id', '=', 'c.product_id')
-                ->select('c.*', 'u.name as unit_name', 'p.name as product_name')
+                ->when($selectedUnit, fn ($q) => $q->where('c.unit_id', $selectedUnit))
+                ->select('c.*', 'u.name as unit_name', 'p.name as product_name', 'p.spec', 'p.measure')
                 ->latest('c.effective_on')->paginate(20, ['*'], 'price_page')->withQueryString()
             : null;
         $batches = $activeTab === 'batches'
@@ -73,7 +79,7 @@ class Supplier
                 ->select('u.username', 'l.*', 'u.name as actor')->latest('l.id')->paginate(20, ['*'], 'log_page')->withQueryString()
             : null;
 
-        return view('portal', compact('activeTab', 'tabCounts', 'lot', 'units', 'products', 'entities', 'sites', 'prices', 'batches', 'logs') + ['page' => 'supplier']);
+        return view('portal', compact('activeTab', 'tabCounts', 'lot', 'selectedUnit', 'units', 'products', 'entities', 'sites', 'prices', 'batches', 'logs') + ['page' => 'supplier']);
     }
 
     public function entity(Request $request)
@@ -144,6 +150,240 @@ class Supplier
             ]);
         });
         return back()->with('message', '合同价已保存。');
+    }
+
+    public function exportPrices(Request $request)
+    {
+        $data = $request->validate([
+            'unit_id' => 'nullable|integer|exists:units,id',
+            'template' => 'nullable|boolean',
+        ]);
+        $unitId = isset($data['unit_id']) ? (int) $data['unit_id'] : null;
+
+        if ($request->boolean('template')) {
+            $unitName = $unitId ? (string) DB::table('units')->where('id', $unitId)->value('name') : '';
+            $today = now()->toDateString();
+            $rows = [['单位名称', '商品ID', '商品名称', '规格', '计量单位', '基础单价（元）', '生效日期', '合同单价（元）']];
+            foreach (ProductOrder::apply(DB::table('products')->where('active', true))->get() as $p) {
+                $rows[] = [
+                    $unitName,
+                    (int) $p->id,
+                    $p->name,
+                    $p->spec,
+                    $p->measure,
+                    $p->price_cents === null ? '' : $p->price_cents / 100,
+                    $today,
+                    '',
+                ];
+            }
+            $guide = [
+                ['字段', '说明'],
+                ['单位名称', '需与基础设置中的采购单位名称完全一致；若导入表单已选默认单位，此列可留空。'],
+                ['商品ID / 商品名称', '优先按商品ID匹配；未填商品ID时按「商品名称 + 规格 + 计量单位」匹配。'],
+                ['生效日期', '格式 YYYY-MM-DD（如 2026-12-14）；若导入表单已填默认生效日期，此列可留空。'],
+                ['合同单价（元）', '仅导入填写了合同单价的行，留空的行将被自动跳过。'],
+            ];
+            return response()->download(Workbook::make(['合同价模板' => $rows, '填写说明' => $guide]), '合同价导入模板.xlsx',
+                ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])->deleteFileAfterSend();
+        }
+
+        $rows = [['单位名称', '商品ID', '商品名称', '规格', '计量单位', '生效日期', '合同单价（元）']];
+        $records = DB::table('contract_prices as c')
+            ->join('units as u', 'u.id', '=', 'c.unit_id')
+            ->join('products as p', 'p.id', '=', 'c.product_id')
+            ->when($unitId, fn ($q) => $q->where('c.unit_id', $unitId))
+            ->orderBy('u.name')->orderBy('p.name')->orderByDesc('c.effective_on')
+            ->select('u.name as unit_name', 'p.id as product_id', 'p.name as product_name', 'p.spec', 'p.measure', 'c.effective_on', 'c.price_cents')
+            ->cursor();
+        foreach ($records as $r) {
+            $rows[] = [
+                $r->unit_name, (int) $r->product_id, $r->product_name, $r->spec, $r->measure,
+                $r->effective_on, $r->price_cents / 100,
+            ];
+        }
+        return response()->download(Workbook::make(['单位合同价' => $rows]), '单位合同价-'.now()->toDateString().'.xlsx',
+            ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])->deleteFileAfterSend();
+    }
+
+    public function importPrices(Request $request)
+    {
+        $data = $request->validate([
+            'file' => 'required|file|max:5120',
+            'reason' => 'required|string|max:200',
+            'unit_id' => 'nullable|integer|exists:units,id',
+            'effective_on' => 'nullable|date_format:Y-m-d',
+        ]);
+        $uploaded = $request->file('file');
+        $ext = strtolower($uploaded->getClientOriginalExtension());
+        if (!in_array($ext, ['xlsx', 'csv'], true)) {
+            throw ValidationException::withMessages(['file' => '请上传 .xlsx 或 .csv 格式的表格文件。']);
+        }
+
+        $rawRows = Workbook::read($uploaded->getRealPath());
+        $headerIndex = null;
+        foreach ($rawRows as $index => $cells) {
+            foreach ($cells as $cell) {
+                if (trim((string) $cell) !== '') {
+                    $headerIndex = $index;
+                    break 2;
+                }
+            }
+        }
+        if ($headerIndex === null) {
+            throw ValidationException::withMessages(['file' => '上传文件中没有找到表头和数据。']);
+        }
+
+        $aliases = [
+            'unit' => ['单位名称', '采购单位', '单位'],
+            'product_id' => ['商品ID', 'ID'],
+            'name' => ['商品名称', '商品', '名称'],
+            'spec' => ['规格'],
+            'measure' => ['计量单位', '计量'],
+            'effective_on' => ['生效日期', '生效日'],
+            'price' => ['合同单价（元）', '合同单价(元)', '合同价', '单价（元）', '单价(元)', '单价'],
+        ];
+        $columns = [];
+        foreach ($rawRows[$headerIndex] as $colIdx => $label) {
+            $clean = trim((string) $label);
+            foreach ($aliases as $key => $names) {
+                if (!isset($columns[$key]) && in_array($clean, $names, true)) {
+                    $columns[$key] = $colIdx;
+                }
+            }
+        }
+        if (!isset($columns['price'])) {
+            throw ValidationException::withMessages(['file' => '表头缺少「合同单价（元）」列，可先下载导入模板。']);
+        }
+        if (!isset($columns['product_id']) && !isset($columns['name'])) {
+            throw ValidationException::withMessages(['file' => '表头需包含「商品ID」或「商品名称」列。']);
+        }
+
+        $unitsByName = DB::table('units')->get(['id', 'name'])->keyBy('name');
+        $defaultUnit = !empty($data['unit_id']) ? DB::table('units')->find($data['unit_id']) : null;
+        $defaultDate = $data['effective_on'] ?? null;
+
+        $products = DB::table('products')->get(['id', 'name', 'spec', 'measure']);
+        $productsById = $products->keyBy('id');
+        $productsByTuple = [];
+        $productsByName = [];
+        foreach ($products as $p) {
+            $tuple = json_encode([$p->name, $p->spec, $p->measure], JSON_UNESCAPED_UNICODE);
+            $productsByTuple[$tuple] = $p;
+            $productsByName[$p->name][] = $p;
+        }
+
+        $parsed = [];
+        $seen = [];
+        for ($i = $headerIndex + 1; $i < count($rawRows); $i++) {
+            $cells = $rawRows[$i];
+            $read = fn (string $key): string => isset($columns[$key]) ? trim((string) ($cells[$columns[$key]] ?? '')) : '';
+            $priceText = $read('price');
+            if ($priceText === '') {
+                continue;
+            }
+            $lineNo = $i + 1;
+
+            try {
+                $priceCents = Quantity::parse($priceText);
+            } catch (ValidationException) {
+                throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：合同单价格式无效，请填 0 至 999999.99 的数字。"]);
+            }
+
+            $unitName = $read('unit');
+            if ($unitName !== '') {
+                $unit = $unitsByName->get($unitName);
+                if (!$unit) {
+                    throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：未找到采购单位“{$unitName}”。"]);
+                }
+                $unitId = (int) $unit->id;
+            } elseif ($defaultUnit) {
+                $unitId = (int) $defaultUnit->id;
+            } else {
+                throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：请填写单位名称或在页面选择默认单位。"]);
+            }
+
+            $dateText = $read('effective_on') ?: ($defaultDate ?? '');
+            if ($dateText === '') {
+                throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：请填写生效日期或设置默认生效日期。"]);
+            }
+            try {
+                $parsedDate = Carbon::createFromFormat('!Y-m-d', $dateText);
+                if (!$parsedDate || $parsedDate->format('Y-m-d') !== $dateText) {
+                    throw new \RuntimeException('bad date');
+                }
+            } catch (\Throwable) {
+                throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：生效日期格式须为 YYYY-MM-DD。"]);
+            }
+
+            $pidText = $read('product_id');
+            if ($pidText !== '') {
+                if (!ctype_digit($pidText) || !$productsById->has((int) $pidText)) {
+                    throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：商品ID #{$pidText} 不存在。"]);
+                }
+                $productId = (int) $pidText;
+            } else {
+                $pName = $read('name');
+                $pSpec = $read('spec');
+                $pMeasure = $read('measure');
+                if ($pName === '') {
+                    throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：请填写商品ID或商品名称。"]);
+                }
+                if ($pSpec !== '' && $pMeasure !== '') {
+                    $tuple = json_encode([$pName, $pSpec, $pMeasure], JSON_UNESCAPED_UNICODE);
+                    $match = $productsByTuple[$tuple] ?? null;
+                    if (!$match) {
+                        throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：未找到商品“{$pName}（{$pSpec} / {$pMeasure}）”。"]);
+                    }
+                    $productId = (int) $match->id;
+                } else {
+                    $candidates = $productsByName[$pName] ?? [];
+                    if (count($candidates) !== 1) {
+                        throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：商品“{$pName}”不存在或存在多个规格，请填写商品ID或完整规格与计量单位。"]);
+                    }
+                    $productId = (int) $candidates[0]->id;
+                }
+            }
+
+            $dupKey = $unitId.'-'.$productId.'-'.$dateText;
+            if (isset($seen[$dupKey])) {
+                throw ValidationException::withMessages(['file' => "第 {$lineNo} 行与第 {$seen[$dupKey]} 行存在重复的单位、商品和生效日期。"]);
+            }
+            $seen[$dupKey] = $lineNo;
+            $parsed[] = [
+                'unit_id' => $unitId,
+                'product_id' => $productId,
+                'effective_on' => $dateText,
+                'price_cents' => $priceCents,
+            ];
+        }
+
+        if (!$parsed) {
+            throw ValidationException::withMessages(['file' => '没有可导入的合同价记录（合同单价为空的行已跳过）。']);
+        }
+        if (count($parsed) > 1500) {
+            throw ValidationException::withMessages(['file' => '单次最多导入 1500 条合同价。']);
+        }
+
+        [$created, $updated] = DB::transaction(function () use ($parsed, $data, $request) {
+            $created = $updated = 0;
+            foreach ($parsed as $row) {
+                $keys = ['unit_id' => $row['unit_id'], 'product_id' => $row['product_id'], 'effective_on' => $row['effective_on']];
+                $exists = DB::table('contract_prices')->where($keys)->lockForUpdate()->exists();
+                DB::table('contract_prices')->updateOrInsert($keys, ['price_cents' => $row['price_cents']]);
+                if ($exists) {
+                    $updated++;
+                } else {
+                    $created++;
+                }
+            }
+            OperationLog::record($request->user()->id, '批量导入合同价', '单位合同价', [
+                '新增' => $created, '更新' => $updated, '原因' => $data['reason'],
+            ]);
+            return [$created, $updated];
+        }, 3);
+
+        return redirect('/admin/supplier?tab=prices')
+            ->with('message', sprintf('合同价导入完成：新增 %d 条，更新 %d 条。', $created, $updated));
     }
 
     public function batch(Request $request, int $id)

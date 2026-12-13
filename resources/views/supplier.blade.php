@@ -56,11 +56,40 @@ $supplierTabs = [
 </section>
 @elseif($activeTab === 'prices')
 <section class="panel">
-    <h2>单位合同价</h2>
+    <header class="settings-panel-head">
+        <h2>单位合同价</h2>
+        <div class="settings-panel-actions">
+            <a class="button" href="/admin/supplier/prices/export{{ $selectedUnit ? '?unit_id='.$selectedUnit : '' }}">导出合同价</a>
+            <a class="button" href="#import-prices" data-open-details="import-prices">批量导入</a>
+        </div>
+    </header>
     <p>按送货日期选取已生效的最新合同价，同一单位、商品和生效日可更正。订单提交时锁定单价。</p>
+    <form class="filter" method="get" action="/admin/supplier" style="margin:12px 0">
+        <input type="hidden" name="tab" value="prices">
+        <label>筛选单位<select name="unit_id"><option value="">全部单位</option>
+            @foreach($units as $unit)<option value="{{ $unit->id }}" @selected($selectedUnit === (int)$unit->id)>{{ $unit->name }}</option>@endforeach
+        </select></label>
+        <button class="primary">筛选</button>
+        @if($selectedUnit)<a href="/admin/supplier?tab=prices">重置</a>@endif
+    </form>
+    <details id="import-prices" class="settings-create" @if($errors->has('file')) open @endif>
+        <summary>批量导入合同价（Excel / CSV）</summary>
+        <form class="form-grid" method="post" action="/admin/supplier/prices/import" enctype="multipart/form-data">@csrf
+            <label>默认单位（表内未填单位时使用）<select name="unit_id"><option value="">按表格内单位名称匹配</option>
+                @foreach($units as $unit)<option value="{{ $unit->id }}" @selected(old('unit_id', $selectedUnit) == $unit->id)>{{ $unit->name }}</option>@endforeach
+            </select></label>
+            <label>默认生效日期（表内未填日期时使用）<input name="effective_on" type="date" value="{{ old('effective_on', now()->toDateString()) }}"></label>
+            <label>维护原因<input name="reason" maxlength="200" required value="{{ old('reason', '批量调整合同报价') }}"></label>
+            <label>选择表格文件（.xlsx 或 .csv）<input type="file" name="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" required></label>
+            <div class="span">
+                <p class="muted" style="margin:0 0 10px">模板已列出全部在售商品及基础价，只需在「合同单价（元）」列填写要设价的商品即可（留空行自动跳过）。<a href="/admin/supplier/prices/export?template=1{{ $selectedUnit ? '&unit_id='.$selectedUnit : '' }}">下载报价模板 (.xlsx)</a></p>
+                <button class="primary">开始导入</button>
+            </div>
+        </form>
+    </details>
     @if($units->isNotEmpty() && $products->isNotEmpty())
     <form class="form-grid" method="post" action="/admin/supplier/prices" style="margin:12px 0 16px">@csrf
-        <label>单位<select name="unit_id" required>@foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach</select></label>
+        <label>单位<select name="unit_id" required>@foreach($units as $unit)<option value="{{ $unit->id }}" @selected($selectedUnit === (int)$unit->id)>{{ $unit->name }}</option>@endforeach</select></label>
         <label>商品<select name="product_id" required>@foreach($products as $product)<option value="{{ $product->id }}">{{ $product->name }} · {{ $product->spec }} · {{ $product->measure }}</option>@endforeach</select></label>
         <label>生效日期<input name="effective_on" type="date" required></label>
         <label>每计量单位单价（元）<input name="price" type="number" min="0" max="999999.99" step="0.01" required></label>
@@ -69,10 +98,10 @@ $supplierTabs = [
     </form>
     @endif
     <div class="table-wrap"><table>
-        <thead><tr><th>单位</th><th>商品</th><th>生效日期</th><th>单价</th></tr></thead>
+        <thead><tr><th>单位</th><th>商品</th><th>规格</th><th>生效日期</th><th>单价</th></tr></thead>
         <tbody>@forelse($prices as $price)
-            <tr><td>{{ $price->unit_name }}</td><td>{{ $price->product_name }}</td><td>{{ $price->effective_on }}</td><td>{{ \App\Services\Billing::show($price->price_cents) }}</td></tr>
-        @empty<tr><td colspan="4">暂无合同价。</td></tr>@endforelse</tbody>
+            <tr><td>{{ $price->unit_name }}</td><td>{{ $price->product_name }}</td><td>{{ $price->spec }} / {{ $price->measure }}</td><td>{{ $price->effective_on }}</td><td>{{ \App\Services\Billing::show($price->price_cents) }}</td></tr>
+        @empty<tr><td colspan="5">暂无合同价。</td></tr>@endforelse</tbody>
     </table></div>
     @include('pagination',['pager'=>$prices])
 </section>

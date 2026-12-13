@@ -1,0 +1,329 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+
+class BusinessAnalytics
+{
+    public static function report(string $period): array
+    {
+        $month = Carbon::createFromFormat('!Y-m', $period);
+        $trendStart = $month->copy()->subMonths(5);
+        $monthEnd = $month->copy()->addMonth();
+
+        $trend = [];
+        for ($offset = 5; $offset >= 0; $offset--) {
+            $key = $month->copy()->subMonths($offset)->format('Y-m');
+            $trend[$key] = [
+                'revenue_cents' => 0,
+                'cost_cents' => 0,
+                'gross_profit_cents' => 0,
+                'shrinkage_cents' => 0,
+                'expense_cents' => 0,
+                'net_profit_cents' => 0,
+            ];
+        }
+
+        $summary = [
+            'priced_revenue_cents' => 0,
+            'revenue_cents' => 0,
+            'cost_cents' => 0,
+            'gross_profit_cents' => 0,
+            'shrinkage_cents' => 0,
+            'expense_cents' => 0,
+            'net_profit_cents' => 0,
+            'margin_bp' => null,
+            'missing_lines' => 0,
+            'order_count' => 0,
+        ];
+
+        $customers = [];
+        $products = [];
+        $lossLines = [];
+        $monthOrders = [];
+
+        $sales = DB::table('orders as o')
+            ->join('order_lines as l', 'l.order_id', '=', 'o.id')
+            ->where('o.status', 'delivered')
+            ->where('l.actual', '>', 0)
+            ->where('o.delivery_date', '>=', $trendStart->toDateString())
+            ->where('o.delivery_date', '<', $monthEnd->toDateString())
+            ->select(
+                'o.id as order_id', 'o.number', 'o.delivery_date', 'o.unit_id', 'o.unit_name',
+                'l.product_id', 'l.name as product_name', 'l.spec', 'l.measure',
+                'l.actual', 'l.price_cents', 'l.cost_cents'
+            )
+            ->cursor();
+
+        foreach ($sales as $line) {
+            $linePeriod = substr($line->delivery_date, 0, 7);
+            $rev = Billing::line($line->price_cents, $line->actual);
+            $matched = $rev !== null && $line->cost_cents !== null;
+            $cost = $matched ? (int) $line->cost_cents : 0;
+
+            if ($matched && isset($trend[$linePeriod])) {
+                $trend[$linePeriod]['revenue_cents'] += $rev;
+                $trend[$linePeriod]['cost_cents'] += $cost;
+                $trend[$linePeriod]['gross_profit_cents'] += ($rev - $cost);
+            }
+
+            if ($linePeriod !== $period) {
+                continue;
+            }
+
+            $monthOrders[$line->order_id] = true;
+            if ($rev !== null) {
+                $summary['priced_revenue_cents'] += $rev;
+            }
+            if ($matched) {
+                $summary['revenue_cents'] += $rev;
+                $summary['cost_cents'] += $cost;
+            } else {
+                $summary['missing_lines']++;
+            }
+
+            // 客户利润明细
+            $uid = (int) $line->unit_id;
+            if (!isset($customers[$uid])) {
+                $customers[$uid] = [
+                    'unit_id' => $uid,
+                    'unit_name' => $line->unit_name,
+                    'orders' => [],
+                    'billed_cents' => 0,
+                    'revenue_cents' => 0,
+                    'cost_cents' => 0,
+                    'profit_cents' => 0,
+                    'margin_bp' => null,
+                    'missing_lines' => 0,
+                ];
+            }
+            $customers[$uid]['orders'][$line->order_id] = true;
+            if ($rev !== null) {
+                $customers[$uid]['billed_cents'] += $rev;
+            }
+            if ($matched) {
+                $customers[$uid]['revenue_cents'] += $rev;
+                $customers[$uid]['cost_cents'] += $cost;
+                $customers[$uid]['profit_cents'] += ($rev - $cost);
+            } else {
+                $customers[$uid]['missing_lines']++;
+            }
+
+            // 商品利润明细
+            $pid = (int) $line->product_id;
+            if (!isset($products[$pid])) {
+                $products[$pid] = [
+                    'product_id' => $pid,
+                    'name' => $line->product_name,
+                    'spec' => $line->spec,
+                    'measure' => $line->measure,
+                    'sold_qty' => 0,
+                    'revenue_cents' => 0,
+                    'cost_cents' => 0,
+                    'gross_profit_cents' => 0,
+                    'shrinkage_qty' => 0,
+                    'shrinkage_cents' => 0,
+                    'net_profit_cents' => 0,
+                    'margin_bp' => null,
+                    'missing_lines' => 0,
+                ];
+            }
+            $products[$pid]['sold_qty'] += (int) $line->actual;
+            if ($matched) {
+                $products[$pid]['revenue_cents'] += $rev;
+                $products[$pid]['cost_cents'] += $cost;
+                $products[$pid]['gross_profit_cents'] += ($rev - $cost);
+            } else {
+                $products[$pid]['missing_lines']++;
+            }
+
+            if ($matched && $rev < $cost) {
+                $lossLines[] = [
+                    'order_id' => (int) $line->order_id,
+                    'number' => $line->number,
+                    'delivery_date' => $line->delivery_date,
+                    'unit_name' => $line->unit_name,
+                    'product_name' => $line->product_name,
+                    'actual' => (int) $line->actual,
+                    'measure' => $line->measure,
+                    'revenue_cents' => $rev,
+                    'cost_cents' => $cost,
+                    'loss_cents' => $cost - $rev,
+                ];
+            }
+        }
+
+        // 库存净损耗（跨 6 个月趋势 + 当月分商品）
+        $shrinkMovements = DB::table('stock_movements as m')
+            ->join('products as p', 'p.id', '=', 'm.product_id')
+            ->where('m.created_at', '>=', $trendStart)
+            ->where('m.created_at', '<', $monthEnd)
+            ->whereIn('m.kind', ['loss', 'short', 'gain'])
+            ->select('m.product_id', 'm.quantity', 'm.value_cents', 'm.created_at', 'p.name', 'p.spec', 'p.measure')
+            ->cursor();
+        foreach ($shrinkMovements as $m) {
+            $mPeriod = substr((string) $m->created_at, 0, 7);
+            $val = -(int) $m->value_cents;
+            if (isset($trend[$mPeriod])) {
+                $trend[$mPeriod]['shrinkage_cents'] += $val;
+            }
+            if ($mPeriod !== $period) {
+                continue;
+            }
+            $pid = (int) $m->product_id;
+            if (!isset($products[$pid])) {
+                $products[$pid] = [
+                    'product_id' => $pid,
+                    'name' => $m->name,
+                    'spec' => $m->spec,
+                    'measure' => $m->measure,
+                    'sold_qty' => 0,
+                    'revenue_cents' => 0,
+                    'cost_cents' => 0,
+                    'gross_profit_cents' => 0,
+                    'shrinkage_qty' => 0,
+                    'shrinkage_cents' => 0,
+                    'net_profit_cents' => 0,
+                    'margin_bp' => null,
+                    'missing_lines' => 0,
+                ];
+            }
+            $products[$pid]['shrinkage_qty'] += -(int) $m->quantity;
+            $products[$pid]['shrinkage_cents'] += $val;
+        }
+
+        // 日常经营费用（跨 6 个月趋势）
+        $expenseRecords = DB::table('expenses')
+            ->where('occurred_on', '>=', $trendStart->toDateString())
+            ->where('occurred_on', '<', $monthEnd->toDateString())
+            ->whereNull('voided_at')
+            ->select('occurred_on', 'amount_cents')
+            ->cursor();
+        foreach ($expenseRecords as $e) {
+            $ePeriod = substr($e->occurred_on, 0, 7);
+            if (isset($trend[$ePeriod])) {
+                $trend[$ePeriod]['expense_cents'] += (int) $e->amount_cents;
+            }
+        }
+
+        foreach ($trend as $k => $row) {
+            $trend[$k]['net_profit_cents'] = $row['gross_profit_cents'] - $row['shrinkage_cents'] - $row['expense_cents'];
+        }
+
+        $summary['order_count'] = count($monthOrders);
+        $summary['gross_profit_cents'] = $summary['revenue_cents'] - $summary['cost_cents'];
+        $summary['shrinkage_cents'] = $trend[$period]['shrinkage_cents'];
+        $summary['expense_cents'] = $trend[$period]['expense_cents'];
+        $summary['net_profit_cents'] = $trend[$period]['net_profit_cents'];
+        $summary['margin_bp'] = $summary['revenue_cents'] > 0
+            ? (int) round($summary['gross_profit_cents'] * 10000 / $summary['revenue_cents'])
+            : null;
+
+        foreach ($customers as &$c) {
+            $c['order_count'] = count($c['orders']);
+            unset($c['orders']);
+            $c['margin_bp'] = $c['revenue_cents'] > 0
+                ? (int) round($c['profit_cents'] * 10000 / $c['revenue_cents'])
+                : null;
+        }
+        unset($c);
+        $customers = array_values($customers);
+        usort($customers, fn ($a, $b) => ($b['profit_cents'] <=> $a['profit_cents']) ?: ($b['revenue_cents'] <=> $a['revenue_cents']));
+
+        foreach ($products as &$p) {
+            $p['net_profit_cents'] = $p['gross_profit_cents'] - $p['shrinkage_cents'];
+            $p['margin_bp'] = $p['revenue_cents'] > 0
+                ? (int) round($p['net_profit_cents'] * 10000 / $p['revenue_cents'])
+                : null;
+        }
+        unset($p);
+        $products = array_values($products);
+        usort($products, fn ($a, $b) => ($b['net_profit_cents'] <=> $a['net_profit_cents']) ?: ($b['revenue_cents'] <=> $a['revenue_cents']));
+
+        usort($lossLines, fn ($a, $b) => $b['loss_cents'] <=> $a['loss_cents']);
+        $lossLines = array_slice($lossLines, 0, 25);
+
+        $invertedPrices = self::invertedPriceAlerts();
+
+        return compact('summary', 'trend', 'customers', 'products', 'lossLines', 'invertedPrices');
+    }
+
+    private static function invertedPriceAlerts(): array
+    {
+        $latestIds = DB::table('stock_movements')->selectRaw('MAX(id)')->groupBy('product_id');
+        $stocks = DB::table('stock_movements as m')
+            ->join('products as p', 'p.id', '=', 'm.product_id')
+            ->whereIn('m.id', $latestIds)
+            ->where('m.balance', '>', 0)
+            ->where('p.active', true)
+            ->select('p.id', 'p.name', 'p.spec', 'p.measure', 'p.price_cents', 'm.balance', 'm.balance_cents')
+            ->get()
+            ->keyBy('id');
+
+        if ($stocks->isEmpty()) {
+            return [];
+        }
+
+        $alerts = [];
+        foreach ($stocks as $pid => $item) {
+            $avgCost = (int) round($item->balance_cents * 100 / $item->balance);
+            if ($item->price_cents !== null && (int) $item->price_cents < $avgCost) {
+                $alerts[] = [
+                    'product_id' => (int) $pid,
+                    'product_name' => $item->name,
+                    'spec' => $item->spec,
+                    'measure' => $item->measure,
+                    'scope' => '基础售价',
+                    'sell_cents' => (int) $item->price_cents,
+                    'avg_cost_cents' => $avgCost,
+                    'diff_cents' => $avgCost - (int) $item->price_cents,
+                ];
+            }
+        }
+
+        $today = today()->toDateString();
+        $contracts = DB::table('contract_prices as c')
+            ->join('units as u', 'u.id', '=', 'c.unit_id')
+            ->whereIn('c.product_id', $stocks->keys()->all())
+            ->where('c.effective_on', '<=', $today)
+            ->orderByDesc('c.effective_on')
+            ->select('c.unit_id', 'c.product_id', 'c.price_cents', 'u.name as unit_name')
+            ->get();
+
+        $seen = [];
+        foreach ($contracts as $c) {
+            $key = $c->unit_id.'-'.$c->product_id;
+            if (isset($seen[$key])) continue;
+            $seen[$key] = true;
+
+            $item = $stocks->get($c->product_id);
+            if (!$item) continue;
+            $avgCost = (int) round($item->balance_cents * 100 / $item->balance);
+            if ((int) $c->price_cents < $avgCost) {
+                $alerts[] = [
+                    'product_id' => (int) $c->product_id,
+                    'product_name' => $item->name,
+                    'spec' => $item->spec,
+                    'measure' => $item->measure,
+                    'scope' => $c->unit_name.' 合同价',
+                    'sell_cents' => (int) $c->price_cents,
+                    'avg_cost_cents' => $avgCost,
+                    'diff_cents' => $avgCost - (int) $c->price_cents,
+                ];
+            }
+        }
+
+        usort($alerts, fn ($a, $b) => $b['diff_cents'] <=> $a['diff_cents']);
+        return array_slice($alerts, 0, 30);
+    }
+
+    public static function formatMargin(?int $bp): string
+    {
+        if ($bp === null) return '—';
+        $sign = $bp < 0 ? '−' : '';
+        $abs = abs($bp);
+        return sprintf('%s%d.%02d%%', $sign, intdiv($abs, 100), $abs % 100);
+    }
+}

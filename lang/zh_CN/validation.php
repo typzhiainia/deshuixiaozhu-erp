@@ -81,5 +81,10 @@ return [
         'items' => '商品明细',
         'kind' => '业务类型',
         'number' => '编号',
+        'paid_on' => '付款日期',
+        'occurred_on' => '发生日期',
+        'method' => '结算方式',
+        'payee' => '收款方',
+        'effective_on' => '生效日期',
     ],
 ];
