@@ -100,6 +100,12 @@ class SetupController
 
                 $product = DB::table('products')->lockForUpdate()->find($id);
                 abort_unless($product, 404);
+                if (($data['measure'] !== $product->measure || $data['spec'] !== $product->spec)
+                    && (DB::table('stock_movements')->where('product_id',$id)->lockForUpdate()->first()
+                        || DB::table('order_lines as l')->join('orders as o','o.id','=','l.order_id')
+                            ->where('l.product_id',$id)->where('o.status','submitted')->exists())) {
+                    throw ValidationException::withMessages(['measure'=>'已有库存流水或未完成订单，请新增商品以更换规格或单位。']);
+                }
                 DB::table('products')->whereId($id)->update($data);
                 if ((int)$product->price_cents !== (int)$data['price_cents'] || $product->price_cents === null) {
                     OperationLog::record($request->user()->id,'修改商品基础价',$product->name,

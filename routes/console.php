@@ -59,6 +59,10 @@ Artisan::command('procurement:demo-orders {--fresh : 清空演示订单后重新
         $this->error('演示订单仅可在本机 local 环境生成。');
         return 1;
     }
+    if (Illuminate\Support\Facades\DB::table('stock_movements')->exists()) {
+        $this->error('已有库存流水，请使用独立演示库生成历史订单。');
+        return 1;
+    }
     mt_srand(20261129);
     $db = Illuminate\Support\Facades\DB::class;
 

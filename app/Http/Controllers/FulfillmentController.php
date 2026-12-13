@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Inventory;
 use App\Services\OperationLog;
 use App\Services\OrderRecords;
 use App\Services\Quantity;
@@ -75,7 +76,7 @@ class FulfillmentController
             } else {
                 OrderRecords::requireSubmittedVersion($order,$data['version']);
             }
-            $lines=DB::table('order_lines')->where('order_id',$id)->where('requested','>',0)->get();
+            $lines=DB::table('order_lines')->where('order_id',$id)->where('requested','>',0)->orderBy('product_id')->get();
             $batchTotals=DB::table('delivery_batches')->whereIn('order_line_id',$lines->pluck('id'))
                 ->groupBy('order_line_id')->selectRaw('order_line_id, SUM(quantity) AS total')->pluck('total','order_line_id');
             $changes=[];
@@ -99,6 +100,7 @@ class FulfillmentController
                         $remaining[$line->product_id] = $line->requested - $actual;
                     }
                 }
+                Inventory::deliver($line,$actual,$request->user()->id,$correcting);
                 $changes[]=['差异处理'=>$action,'商品'=>$line->name,'订单行'=>$line->id,'原实送'=>$line->actual,'新实送'=>$actual];
                 DB::table('order_lines')->where('id',$line->id)->update(['actual'=>$actual,'shortage_action'=>$action]);
             }

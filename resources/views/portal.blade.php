@@ -7,8 +7,9 @@ $canSeePrices = $user?->canSeePrices();
 $canReadInvoices = $user?->canReadInvoices();
 $roleLabel = \App\Models\User::STAFF_ROLES[$role] ?? ($admin?'管理员端':'单位采购端');
 $status=['submitted'=>'已下单','delivered'=>'已完成','cancelled'=>'已撤单','dispatching'=>'配送中'];
-$titles=['dashboard'=>'工作台','login'=>'账号登录','catalog'=>'商品采购','plans'=>'采购计划','deliveries'=>'配送管理','upstream'=>'供应商管理','statistics'=>'采购统计','orders'=>'订单管理','detail'=>'订货详情','summary'=>'采购汇总','manage'=>'基础设置','accounts'=>'月度账款','supplier'=>'供货管理','statement'=>'月度对账单','invoices'=>$admin?'发票管理':'我的发票'];
+$titles=['inventory'=>'进销存','dashboard'=>'工作台','login'=>'账号登录','catalog'=>'商品采购','plans'=>'采购计划','deliveries'=>'配送管理','upstream'=>'供应商管理','statistics'=>'采购统计','orders'=>'订单管理','detail'=>'订货详情','summary'=>'采购汇总','manage'=>'基础设置','accounts'=>'月度账款','supplier'=>'供货管理','statement'=>'月度对账单','invoices'=>$admin?'发票管理':'我的发票'];
 $navIcons=[
+'进销存'=>'<path d="M3 9l9-6 9 6v12H3zM7 21V11h10v10M7 15h10"/>',
 '工作台'=>'<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10.5V20h13v-9.5"/><path d="M10 20v-5h4v5"/>',
 '采购汇总'=>'<path d="M4.5 19.5V10"/><path d="M10 19.5V5"/><path d="M15.5 19.5v-6"/><path d="M2.5 19.5h19"/>',
 '配送管理'=>'<path d="M2.5 6.5h11v9h-11z"/><path d="M13.5 10h3.8l3.2 3.2v2.3h-7"/><circle cx="6.8" cy="17.8" r="1.9"/><circle cx="17.2" cy="17.8" r="1.9"/>',
@@ -32,7 +33,7 @@ $chevron='<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="curre
 $navGroups=$admin
     ? [
         ['label'=>'概览','items'=>[['/admin/dashboard','工作台']]],
-        ['label'=>'采购与履约','items'=>[['/admin/summary','采购汇总'],['/admin/deliveries','配送管理'],['/admin/supplier','合同与追溯']]],
+        ['label'=>'采购与履约','items'=>[['/admin/summary','采购汇总'],['/admin/inventory','进销存'],['/admin/deliveries','配送管理'],['/admin/supplier','合同与追溯']]],
         ['label'=>'结算中心','items'=>[['/invoices','发票管理'],['/admin/accounts','对账结算']]],
         ['label'=>'资源管理','items'=>[['/admin/upstream-suppliers','供应商管理'],['/admin/manage','基础设置']]],
         ['label'=>'数据分析','items'=>[['/admin/statistics','采购统计']]],
@@ -173,6 +174,8 @@ $isActive=function(string $path,array $options)use($page,$admin){
 @include('supplier')
 @elseif($page==='statement')
 @include('statement')
+@elseif($page==='inventory')
+@include('inventory')
 @elseif($page==='accounts')
 @include('accounts')
 

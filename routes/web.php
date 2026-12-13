@@ -41,6 +41,8 @@ Route::middleware(['auth','role:admin,finance,unit_finance'])->group(function ()
     Route::get('/invoices/{id}/download',[InvoiceController::class,'download'])->whereNumber('id');
 });
 Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
+    Route::get('/inventory',[\App\Http\Controllers\InventoryController::class,'index']);
+    Route::post('/inventory',[\App\Http\Controllers\InventoryController::class,'store']);
     Route::get('/dashboard',[\App\Http\Controllers\DashboardController::class,'index']);
     Route::get('/statistics',[PurchaseStatisticsController::class,'index']);
     Route::get('/upstream-suppliers',[UpstreamSupplierController::class,'index']);
