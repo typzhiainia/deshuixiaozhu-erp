@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\OperationLog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 
 class SessionController
@@ -26,6 +28,29 @@ class SessionController
         $request->session()->invalidate();
         $request->session()->regenerateToken();
         return redirect('/login');
+    }
+
+    public function updatePassword(Request $request)
+    {
+        $data = $request->validate([
+            'current_password' => 'required|string|current_password',
+            'password' => ['required', 'string', 'confirmed', function ($attribute, $value, $fail) {
+                if (!is_string($value) || strlen($value) < 10 || strlen($value) > 72) {
+                    $fail('新密码须为 10 至 72 字节。');
+                }
+            }],
+        ]);
+        $user = $request->user();
+        if (Hash::check($data['password'], $user->password)) {
+            throw ValidationException::withMessages(['password' => '新密码不能与当前密码相同。']);
+        }
+        $user->password = $data['password'];
+        $user->setRememberToken(null);
+        $user->save();
+        $request->session()->regenerate();
+        OperationLog::record($user->id, '修改登录密码', $user->username, []);
+
+        return back()->with('message', '登录密码已更新。');
     }
 
     public function home(Request $request)

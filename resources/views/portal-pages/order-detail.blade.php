@@ -95,6 +95,13 @@ use App\Services\Quantity;
 @if($editable || $deliverable)<button class="primary no-print">{{ $correcting?'保存实送更正':($deliverable?'登记实送并完成订单':'保存改单') }}</button>@endif
 </form>
 @if($editable)<form class="cancel-form no-print" method="post" action="/orders/{{ $order->id }}/cancel" data-confirm="确定撤销此订货单？">@csrf<input type="hidden" name="version" value="{{ $order->version }}"><button class="danger">撤销订货单</button></form>@endif
+@if($role==='admin' && $order->status==='submitted' && !$order->source_order_id)
+<form class="filter cancel-form no-print" method="post" action="/admin/orders/{{ $order->id }}/cancel" data-confirm="确定由后台撤销此订货单？">@csrf
+    <input type="hidden" name="version" value="{{ $order->version }}">
+    <label>后台撤单原因<input name="reason" maxlength="200" required placeholder="如：客户电话取消"></label>
+    <button class="danger">后台撤销订单</button>
+</form>
+@endif
 <div class="print-only signature">收货人签字 __________________　配送人签字 __________________</div>
 </section>
 @if($admin)

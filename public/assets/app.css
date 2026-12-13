@@ -551,6 +551,12 @@ td .empty-state strong { font-size: 14.5px; }
 .pop-item span { font-size: 12.5px; }
 .pop-action { margin-top: 12px; }
 .pop-action .button { width: 100%; min-height: 38px; }
+.pop-password { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+.pop-password > summary { font-size: 13px; font-weight: 600; color: var(--brand); cursor: pointer; }
+.pop-password form { display: grid; gap: 8px; margin-top: 10px; }
+.pop-password label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.pop-password input { min-height: 36px; font-size: 13.5px; padding: 6px 10px; }
+.pop-password button { width: 100%; min-height: 36px; margin-top: 2px; }
 
 .shell { max-width: 1264px; margin: auto; padding: 24px 24px 55px; }
 .buyer-page:not(.catalog-page) .shell { max-width: 1140px; padding-top: 28px; }
@@ -1264,8 +1270,9 @@ a.db-kpi strong {
 .settings-shortcuts span, .settings-entry small { display: block; color: var(--muted); font-size: 13px; }
 .settings-shortcuts strong { display: block; font-size: 20px; margin-top: 2px; color: #0b3d22; overflow-wrap: anywhere; }
 
-.settings-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.settings-panel-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
 .settings-panel-head h2 { margin: 0; }
+.settings-panel-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .settings-create { margin-bottom: 12px; border-top: 0; padding: 0; }
 .settings-create > summary { color: var(--brand); font-weight: 650; font-size: 13.5px; padding: 6px 0; }
 .settings-entry { border: 1px solid #e6efe9; border-radius: var(--r-md); margin-bottom: 8px; padding: 0; overflow: hidden; }

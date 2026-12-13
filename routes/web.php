@@ -18,6 +18,8 @@ use Illuminate\Support\Facades\Route;
 Route::get('/login',[SessionController::class,'login'])->name('login')->middleware('guest');
 Route::post('/login',[SessionController::class,'authenticate'])->middleware(['guest','throttle:8,1']);
 Route::post('/logout',[SessionController::class,'logout'])->middleware('auth');
+Route::post('/password',[SessionController::class,'updatePassword'])
+    ->middleware(['auth','role:admin,buyer,driver,finance,unit_finance','throttle:8,1']);
 Route::get('/',[SessionController::class,'home'])->name('home')->middleware(['auth','role:admin,buyer,driver,finance,unit_finance']);
 Route::middleware(['auth','role:buyer'])->group(function () {
     Route::get('/catalog',[CatalogController::class,'catalog']);
@@ -41,7 +43,6 @@ Route::middleware(['auth','role:admin,finance,unit_finance'])->group(function ()
     Route::get('/invoices/{id}/download',[InvoiceController::class,'download'])->whereNumber('id');
 });
 Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
-    Route::get('/inventory',[\App\Http\Controllers\InventoryController::class,'index']);
     Route::post('/inventory',[\App\Http\Controllers\InventoryController::class,'store']);
     Route::get('/dashboard',[\App\Http\Controllers\DashboardController::class,'index']);
     Route::get('/statistics',[PurchaseStatisticsController::class,'index']);
@@ -58,7 +59,12 @@ Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
     Route::get('/manage',[SetupController::class,'manage']);
     Route::post('/units',[SetupController::class,'unit']);
     Route::post('/products',[SetupController::class,'product']);
+    Route::get('/products/export',[SetupController::class,'exportProducts']);
+    Route::post('/products/import',[SetupController::class,'importProducts']);
     Route::post('/staff',[StaffController::class,'save']);
+    Route::get('/orders/new',[OrderController::class,'adminCreate']);
+    Route::post('/orders',[OrderController::class,'adminSubmit']);
+    Route::post('/orders/{id}/cancel',[OrderController::class,'adminCancel'])->whereNumber('id');
     Route::post('/orders/{id}/driver',[StaffController::class,'assign'])->whereNumber('id');
 });
 Route::middleware(['auth','role:admin,driver'])->prefix('admin')->group(function () {
@@ -72,6 +78,8 @@ Route::middleware(['auth','role:admin,driver'])->prefix('admin')->group(function
     Route::post('/orders/{id}/deliver',[FulfillmentController::class,'deliver'])->whereNumber('id');
 });
 Route::middleware(['auth','role:admin,finance'])->prefix('admin')->group(function () {
+    Route::get('/inventory',[\App\Http\Controllers\InventoryController::class,'index']);
+    Route::get('/inventory/export',[\App\Http\Controllers\InventoryController::class,'export']);
     Route::get('/accounts',[Accounts::class,'index']);
     Route::post('/receipts/{id}/void',[Accounts::class,'voidReceipt'])->whereNumber('id');
     Route::get('/statements/{subject}',[Statements::class,'show'])->where('subject','(?:unit|entity)-[0-9]+');

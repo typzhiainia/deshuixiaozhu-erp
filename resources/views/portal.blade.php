@@ -7,7 +7,7 @@ $canSeePrices = $user?->canSeePrices();
 $canReadInvoices = $user?->canReadInvoices();
 $roleLabel = \App\Models\User::STAFF_ROLES[$role] ?? ($admin?'管理员端':'单位采购端');
 $status=['submitted'=>'已下单','delivered'=>'已完成','cancelled'=>'已撤单','dispatching'=>'配送中'];
-$titles=['inventory'=>'进销存','dashboard'=>'工作台','login'=>'账号登录','catalog'=>'商品采购','plans'=>'采购计划','deliveries'=>'配送管理','upstream'=>'供应商管理','statistics'=>'采购统计','orders'=>'订单管理','detail'=>'订货详情','summary'=>'采购汇总','manage'=>'基础设置','accounts'=>'月度账款','supplier'=>'供货管理','statement'=>'月度对账单','invoices'=>$admin?'发票管理':'我的发票'];
+$titles=['inventory'=>'进销存','admin-order'=>'代客下单','dashboard'=>'工作台','login'=>'账号登录','catalog'=>'商品采购','plans'=>'采购计划','deliveries'=>'配送管理','upstream'=>'供应商管理','statistics'=>'采购统计','orders'=>'订单管理','detail'=>'订货详情','summary'=>'采购汇总','manage'=>'基础设置','accounts'=>'月度账款','supplier'=>'供货管理','statement'=>'月度对账单','invoices'=>$admin?'发票管理':'我的发票'];
 $navIcons=[
 '进销存'=>'<path d="M3 9l9-6 9 6v12H3zM7 21V11h10v10M7 15h10"/>',
 '工作台'=>'<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10.5V20h13v-9.5"/><path d="M10 20v-5h4v5"/>',
@@ -50,7 +50,7 @@ $navGroups=$admin
 
     ];
 if ($role === 'driver') $navGroups = [['label'=>'采购与履约','items'=>[['/admin/deliveries','配送管理']]]];
-if ($role === 'finance') $navGroups = [['label'=>'结算中心','items'=>[['/admin/accounts','对账结算'],['/invoices','发票管理']]]];
+if ($role === 'finance') $navGroups = [['label'=>'采购与履约','items'=>[['/admin/inventory','进销存']]],['label'=>'结算中心','items'=>[['/admin/accounts','对账结算'],['/invoices','发票管理']]]];
 if ($role === 'unit_finance') $navGroups = [['label'=>'单位财务','items'=>[['/invoices','我的发票']]]];
 $isActive=function(string $path,array $options)use($page,$admin){
     if (isset($options['status'])) {
@@ -58,13 +58,13 @@ $isActive=function(string $path,array $options)use($page,$admin){
     }
     if (!request()->is(ltrim($path,'/'), ltrim($path,'/').'/*')) return false;
     if ($path==='/admin/accounts' && $page==='statement') return true;
-    if ($admin && $path==='/admin/deliveries' && $page==='detail') return true;
+    if ($admin && $path==='/admin/deliveries' && in_array($page,['detail','admin-order'],true)) return true;
     if ($path==='/orders' && request('status')) return false;
     return true;
 };
 @endphp
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ $titles[$page] }} · {{ config('app.name') }}</title><link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/app.css?v=25"><script src="/assets/app.js?v=12" defer></script></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ $titles[$page] }} · {{ config('app.name') }}</title><link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/app.css?v=26"><script src="/assets/app.js?v=12" defer></script></head>
 <body class="{{ $page==='login'?'login-page':($admin?'admin-page':'buyer-page') }}{{ $page==='catalog'?' catalog-page':'' }}">
 @if($page==='login')
 @include('portal-pages.login')
@@ -146,7 +146,7 @@ $isActive=function(string $path,array $options)use($page,$admin){
 <p class="pop-note">实送数量以送货单登记为准。@if($canReadInvoices)发票在「{{ $admin?'发票管理':'我的发票' }}」下载。@endif</p>
 </div>
 </details>
-<details class="tool-pop user-menu" data-tool="user">
+<details class="tool-pop user-menu" data-tool="user" @if($errors->hasAny(['current_password','password'])) open @endif>
 <summary class="user-trigger">
 <span class="user-avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1.4-3.6 4.2-5.5 7.5-5.5s6.1 1.9 7.5 5.5"/></svg></span>
 <span class="user-name">{{ auth()->user()->name }}</span>
@@ -155,6 +155,15 @@ $isActive=function(string $path,array $options)use($page,$admin){
 <div class="pop-body">
 <h2>{{ auth()->user()->name }}</h2>
 <p class="pop-note">{{ trim(($workspace['unit'] ?? '').' '.$roleLabel) }}</p>
+<details class="pop-password" @if($errors->hasAny(['current_password','password'])) open @endif>
+    <summary>修改登录密码</summary>
+    <form method="post" action="/password">@csrf
+        <label>当前密码<input type="password" name="current_password" autocomplete="current-password" required></label>
+        <label>新密码<input type="password" name="password" autocomplete="new-password" placeholder="10 至 72 字节" required></label>
+        <label>确认新密码<input type="password" name="password_confirmation" autocomplete="new-password" required></label>
+        <button class="primary">保存新密码</button>
+    </form>
+</details>
 <form method="post" action="/logout" class="pop-action">@csrf <button class="button wide">退出登录</button></form>
 </div>
 </details>
@@ -176,6 +185,8 @@ $isActive=function(string $path,array $options)use($page,$admin){
 @include('statement')
 @elseif($page==='inventory')
 @include('inventory')
+@elseif($page==='admin-order')
+@include('portal-pages.admin-order')
 @elseif($page==='accounts')
 @include('accounts')
 

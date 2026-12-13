@@ -17,6 +17,26 @@ Artisan::command('procurement:admin {username}',function () {
     return 0;
 });
 
+Artisan::command('procurement:password {username}', function () {
+    $username = $this->argument('username');
+    $user = User::where('username', $username)->first();
+    if (!$user) {
+        $this->error('未找到账号：'.$username);
+        return 1;
+    }
+    $p = $this->secret('新密码（10–72 字节）');
+    if (!is_string($p) || strlen($p) < 10 || strlen($p) > 72 || $p !== $this->secret('再次输入密码')) {
+        $this->error('两次密码须一致，长度 10–72 字节。');
+        return 1;
+    }
+    $user->password = $p;
+    $user->setRememberToken(null);
+    $user->save();
+    \App\Services\OperationLog::record($user->id, '命令行重置密码', $user->username, []);
+    $this->info('密码已重置。');
+    return 0;
+})->purpose('重置指定账号的登录密码');
+
 Artisan::command('procurement:demo',function () {
     if (!app()->environment('local') || config('database.default')!=='sqlite' || User::exists()) {
         $this->error('演示数据仅可导入本地空 SQLite 数据库。');
@@ -59,22 +79,14 @@ Artisan::command('procurement:demo-orders {--fresh : 清空演示订单后重新
         $this->error('演示订单仅可在本机 local 环境生成。');
         return 1;
     }
-    if (Illuminate\Support\Facades\DB::table('stock_movements')->exists()) {
-        $this->error('已有库存流水，请使用独立演示库生成历史订单。');
-        return 1;
-    }
     mt_srand(20261129);
     $db = Illuminate\Support\Facades\DB::class;
-
-    $products = $db::table('products')->where('active', true)->get();
-    if ($products->isEmpty()) {
-        $this->error('还没有在售商品，请先在「基础设置」中添加商品。');
-        return 1;
-    }
 
     if ($this->option('fresh')) {
         $demoUsers = $db::table('users')->where('username', 'like', 'demo-%')->pluck('id');
         $stale = $db::table('orders')->whereIn('user_id', $demoUsers)->pluck('id');
+        $staleLines = $db::table('order_lines')->whereIn('order_id', $stale)->select('id');
+        $db::table('stock_movements')->whereIn('order_line_id', $staleLines)->orWhere('note', 'like', '演示%')->delete();
         $db::table('order_lines')->whereIn('order_id', $stale)->delete();
         $db::table('orders')->whereIn('id', $stale)->delete();
         $db::table('receipts')->where('note', '演示线下收款')->delete();
@@ -93,6 +105,17 @@ Artisan::command('procurement:demo-orders {--fresh : 清空演示订单后重新
             $db::table('units')->whereIn('id', $oldUnitIds)->delete();
         }
         $db::table('billing_entities')->where('name', '机关联合食堂')->delete();
+    }
+
+    if ($db::table('stock_movements')->exists()) {
+        $this->error('已有库存流水，请加 --fresh 清理或使用独立演示库。');
+        return 1;
+    }
+
+    $products = $db::table('products')->where('active', true)->get();
+    if ($products->isEmpty()) {
+        $this->error('还没有在售商品，请先在「基础设置」中添加商品。');
+        return 1;
     }
 
     // 商品铺货：粮油店品类（大米、面粉、食用油、调料、蔬菜、蛋类）
@@ -396,9 +419,103 @@ Artisan::command('procurement:demo-orders {--fresh : 清空演示订单后重新
         ]);
     }
 
+    // 进销存演示账本（期初、采购入库、实送出库成本与日常损耗）
+    $supplierByCategory = $db::table('upstream_suppliers')->pluck('id', 'category');
+    $fallbackSupplier = $db::table('upstream_suppliers')->value('id');
+    $deliveredLines = $db::table('orders as o')->join('order_lines as l', 'l.order_id', '=', 'o.id')
+        ->where('o.status', 'delivered')->where('l.actual', '>', 0)
+        ->orderBy('o.delivery_date')->orderBy('o.id')->orderBy('l.id')
+        ->get(['l.id', 'l.product_id', 'l.actual', 'o.delivery_date', 'o.delivered_at'])
+        ->groupBy('product_id');
+
+    $movementCount = 0;
+    foreach ($products as $index => $product) {
+        $lines = $deliveredLines->get($product->id, collect());
+        $totalOut = (int) $lines->sum('actual');
+        $baseCost = max(50, (int) round(($product->price_cents ?? 400) * 0.72));
+        $supplierId = $supplierByCategory->get($product->category)
+            ?? (in_array($product->category, ['面粉', '杂粮', '干货'], true) ? $supplierByCategory->get('面粉杂粮') : null)
+            ?? $fallbackSupplier;
+
+        $openingQty = max(8000, (int) ceil($totalOut * 0.45));
+        $openingVal = App\Services\Billing::line($baseCost, $openingQty);
+        $bal = $openingQty;
+        $balVal = $openingVal;
+        $openAt = $today->copy()->subDays($days + 1)->setTime(8, 0);
+        $db::table('stock_movements')->insert([
+            'product_id' => $product->id, 'supplier_id' => null, 'order_line_id' => null, 'user_id' => $adminId,
+            'token' => (string) Illuminate\Support\Str::uuid(), 'kind' => 'opening',
+            'quantity' => $openingQty, 'value_cents' => $openingVal, 'unit_cost_cents' => $baseCost,
+            'balance' => $bal, 'balance_cents' => $balVal, 'note' => '演示期初入库', 'created_at' => $openAt,
+        ]);
+        $movementCount++;
+
+        $needPurchase = max(12000, $totalOut - $openingQty + mt_rand(5000, 15000));
+        $batchOne = intdiv($needPurchase, 2);
+        $batchTwo = $needPurchase - $batchOne;
+        $batches = [
+            [$today->copy()->subDays(max(2, intdiv($days, 2)))->setTime(5, 30), $batchOne, $baseCost],
+            [$today->copy()->subDays(1)->setTime(5, 30), $batchTwo, max(40, (int) round($baseCost * (mt_rand(96, 104) / 100)))],
+        ];
+        $events = [];
+        foreach ($batches as [$at, $qty, $costPrice]) {
+            if ($qty > 0) {
+                $events[] = ['type' => 'purchase', 'at' => $at, 'qty' => $qty, 'cost' => $costPrice];
+            }
+        }
+        foreach ($lines as $line) {
+            $at = $line->delivered_at ? App\Services\Schedule::cutoff($line->delivery_date)->copy()->addHours(11) : $today->copy()->setTime(8, 30);
+            $events[] = ['type' => 'sale', 'at' => \Illuminate\Support\Carbon::parse($line->delivered_at ?? $at), 'line_id' => $line->id, 'qty' => (int) $line->actual];
+        }
+        usort($events, fn ($a, $b) => $a['at'] <=> $b['at']);
+
+        foreach ($events as $ev) {
+            if ($ev['type'] === 'purchase') {
+                $val = App\Services\Billing::line($ev['cost'], $ev['qty']);
+                $bal += $ev['qty'];
+                $balVal += $val;
+                $db::table('stock_movements')->insert([
+                    'product_id' => $product->id, 'supplier_id' => $supplierId, 'order_line_id' => null, 'user_id' => $adminId,
+                    'token' => (string) Illuminate\Support\Str::uuid(), 'kind' => 'purchase',
+                    'quantity' => $ev['qty'], 'value_cents' => $val, 'unit_cost_cents' => $ev['cost'],
+                    'balance' => $bal, 'balance_cents' => $balVal, 'note' => '演示采购入库', 'created_at' => $ev['at'],
+                ]);
+                $movementCount++;
+                continue;
+            }
+            $qty = min($ev['qty'], $bal);
+            if ($qty <= 0) continue;
+            $outCost = intdiv($balVal, $bal) * $qty + intdiv(($balVal % $bal) * $qty + intdiv($bal, 2), $bal);
+            $bal -= $qty;
+            $balVal -= $outCost;
+            $db::table('stock_movements')->insert([
+                'product_id' => $product->id, 'supplier_id' => null, 'order_line_id' => $ev['line_id'], 'user_id' => $adminId,
+                'token' => null, 'kind' => 'sale',
+                'quantity' => -$qty, 'value_cents' => -$outCost, 'unit_cost_cents' => null,
+                'balance' => $bal, 'balance_cents' => $balVal, 'note' => '演示实送出库', 'created_at' => $ev['at'],
+            ]);
+            $db::table('order_lines')->where('id', $ev['line_id'])->update(['cost_cents' => $outCost]);
+            $movementCount++;
+        }
+
+        if ($index < 3 && $bal >= 300) {
+            $lossQty = 200;
+            $lossVal = intdiv($balVal, $bal) * $lossQty + intdiv(($balVal % $bal) * $lossQty + intdiv($bal, 2), $bal);
+            $bal -= $lossQty;
+            $balVal -= $lossVal;
+            $db::table('stock_movements')->insert([
+                'product_id' => $product->id, 'supplier_id' => null, 'order_line_id' => null, 'user_id' => $adminId,
+                'token' => (string) Illuminate\Support\Str::uuid(), 'kind' => 'loss',
+                'quantity' => -$lossQty, 'value_cents' => -$lossVal, 'unit_cost_cents' => null,
+                'balance' => $bal, 'balance_cents' => $balVal, 'note' => '演示日常损耗', 'created_at' => $today->copy()->setTime(17, 0),
+            ]);
+            $movementCount++;
+        }
+    }
+
     $this->info(sprintf(
-        '演示数据已生成：订单 %d 笔，订单行 %d 行，批次 %d 个，收款 %d 笔。',
-        $orderCount, $lineCount, $batchCount, $receiptCount
+        '演示数据已生成：订单 %d 笔，订单行 %d 行，批次 %d 个，收款 %d 笔，库存流水 %d 条。',
+        $orderCount, $lineCount, $batchCount, $receiptCount, $movementCount
     ));
     $this->info('商品清单已按粮油店品类铺货：大米、面粉、食用油、调味品、蔬菜、蛋类共 ' . count($catalog) . ' 种。');
     if ($createdAccounts) $this->info(implode('、', $createdAccounts).' 的本次演示密码：'.$password);
@@ -426,8 +543,13 @@ Artisan::command('procurement:install', function () {
     $this->info("打开 /install 完成管理员设置。15 分钟内有效的安装码为 ".$code);
 })->purpose('初始化数据库并临时开启网页安装向导');
 
-Artisan::command('procurement:backup', function () {
+Artisan::command('procurement:backup {--keep= : 保留最近多少天的备份（0 为不清理）}', function () {
     $this->info(\App\Services\Backup::create());
+    $keep = $this->option('keep') !== null ? (int) $this->option('keep') : null;
+    $removed = \App\Services\Backup::prune($keep);
+    if ($removed > 0) {
+        $this->info(sprintf('已清理 %d 份过期备份。', $removed));
+    }
 })->purpose('备份数据库和私有附件');
 
 Artisan::command('procurement:restore {name}', function () {

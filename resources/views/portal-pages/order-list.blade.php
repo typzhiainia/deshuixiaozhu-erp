@@ -16,7 +16,9 @@ use App\Services\OrderRecords;
 @forelse($summary as $r)<tr><td>{{ $r->name }}</td><td>{{ $r->spec }}</td><td><strong>{{ Quantity::show($r->total) }}</strong> {{ $r->measure }}</td></tr>@empty<tr><td colspan="3">@include('portal-pages.empty-state',['emptyTitle'=>'当天暂无有效订货单','emptyText'=>'切换送货日期，或等待单位提交采购清单。','emptyIcon'=>'<path d="M4.5 19.5V10"/><path d="M10 19.5V5"/><path d="M15.5 19.5v-6"/><path d="M2.5 19.5h19"/>'])</td></tr>@endforelse
 </tbody></table></div></section>
 @elseif($page==='deliveries')
-<div class="page-head"><div><h1>配送管理</h1><p>按送货日期跟踪订单配送进度，进入订单登记实送数量。</p></div></div>
+<div class="page-head"><div><h1>配送管理</h1><p>按送货日期跟踪订单配送进度，进入订单登记实送数量。</p></div>
+@if($role==='admin')<div class="page-head-actions"><a class="primary button" href="/admin/orders/new">代客下单</a></div>@endif
+</div>
 <form class="filter" method="get" action="/admin/deliveries">
     @if($selectedStatus)<input type="hidden" name="status" value="{{ $selectedStatus }}">@endif
     <label>送货日期<input name="day" type="date" value="{{ $day }}"></label>

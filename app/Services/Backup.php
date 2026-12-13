@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use RuntimeException;
@@ -87,5 +88,39 @@ class Backup
             File::deleteDirectory($target);
             throw $e;
         }
+    }
+
+    public static function prune(?int $keepDays = null): int
+    {
+        $days = $keepDays ?? (int) config('procurement.backup_keep_days', 30);
+        $root = storage_path('backups');
+        if ($days <= 0 || !is_dir($root)) {
+            return 0;
+        }
+        $entries = [];
+        foreach (File::directories($root) as $dir) {
+            $name = basename($dir);
+            if (preg_match('/^(\d{8}-\d{6})-[a-f0-9]{8}$/D', $name, $m)) {
+                $entries[$name] = ['dir' => $dir, 'stamp' => $m[1]];
+            }
+        }
+        if (count($entries) <= 1) {
+            return 0;
+        }
+        krsort($entries);
+        $cutoff = now()->subDays($days);
+        $removed = 0;
+        $first = true;
+        foreach ($entries as $entry) {
+            if ($first) {
+                $first = false;
+                continue;
+            }
+            $at = Carbon::createFromFormat('Ymd-His', $entry['stamp']);
+            if ($at && $at->lt($cutoff) && File::deleteDirectory($entry['dir'])) {
+                $removed++;
+            }
+        }
+        return $removed;
     }
 }

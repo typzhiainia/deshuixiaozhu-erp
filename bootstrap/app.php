@@ -12,6 +12,6 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->redirectUsersTo(fn () => route('home'));
     })
     ->withExceptions(function (Exceptions $exceptions) {
-        $exceptions->dontFlash(['account_password','install_code']);
+        $exceptions->dontFlash(['account_password','install_code','current_password','password','password_confirmation']);
     })
     ->create();

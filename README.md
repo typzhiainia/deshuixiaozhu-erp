@@ -24,7 +24,9 @@
 
 - [x] 采购入库、销售出库和库存流水
 - [x] 商品损耗、采购退货与库存调整
-- [x] 采购成本核算和毛利润计算
+- [x] 采购成本核算、净损耗统计与毛利润计算
+- [x] 商品 Excel/CSV 批量导入导出、进销存导出
+- [x] 管理员代客下单、后台撤单与账号自助改密
 
 ### V1.2 · 经营管理
 
@@ -46,24 +48,27 @@
 需要 PHP 8.3–8.5、Composer 2、MySQL 8，以及 PHP 的 PDO MySQL、fileinfo、mbstring、XML、ZIP 等扩展。
 
 1. 进入项目目录，执行 `mkdir -p storage/framework/views storage/framework/sessions storage/framework/cache/data storage/logs storage/app/private`。执行 `composer install --no-dev --optimize-autoloader`。
-2. 复制 `.env.example` 为 `.env`，填写数据库、正式 HTTPS 地址和截单时间。数据库需要提前建立。
+2. 复制 `.env.example` 为 `.env`，填写数据库、正式 HTTPS 地址和截单时间。数据库需要提前建立。如部署在 Nginx / Cloudflare 等 HTTPS 反向代理后并以 HTTP 回源，请设置 `TRUSTED_PROXIES=*`（或指定反代 IP）。
 3. 运行 `php artisan key:generate`。首次安装使用独立空库，已有系统升级请保留原密钥和配置，先备份再运行 `php artisan migrate --force`。
 4. 将网站根目录指向 `public/`，并给 Web 服务用户授予 `storage/` 和 `bootstrap/cache/` 的写入权限。Nginx 对不存在的路径转交 `index.php`，例如 `try_files $uri $uri/ /index.php?$query_string;`。Apache 可使用随包附带的 `public/.htaccess`。
 5. 使用与 PHP 网站进程相同的系统用户运行 `php artisan procurement:install`，命令将执行迁移并显示 15 分钟有效的安装码。通过 HTTPS 打开 `/install`，输入安装码，设置管理员账号与密码。首次创建成功后入口关闭。也可跳过网页向导，直接执行 `php artisan migrate --force` 和 `php artisan procurement:admin admin`。
-6. 管理员登录后，在「基础设置」开户并增加商品。上传 PDF 上限为 10 MB，请将 PHP 的 `upload_max_filesize` 和 `post_max_size` 设为至少 12 MB。
+6. 管理员登录后，在「基础设置」开户并增加商品（支持导出当前商品表、下载 `.xlsx` 模板或通过 `.xlsx`/`.csv` 批量导入新增与改价）。上传 PDF 上限为 10 MB，请将 PHP 的 `upload_max_filesize` 和 `post_max_size` 设为至少 12 MB。
 
 ## V1.1 进销存使用说明
 
-从 V1.0 升级时，先运行 `php artisan procurement:backup` 并确认备份可用，再运行 `php artisan migrate --force`。管理员进入「采购与履约 → 进销存」。
+从 V1.0 升级时，先运行 `php artisan procurement:backup` 并确认备份可用，再运行 `php artisan migrate --force`。管理员进入「采购与履约 → 进销存」，供应商财务可只读查看并导出报表。
 
-1. **按商品建账**。盘点存货后，在「登记入库、退货或库存调整」选择期初入库，填写数量和单位成本。无期初存货可直接采购入库。采购入库和采购退货须选择供应商。已有流水的商品不可再次登记期初或修改规格、计量单位。
+1. **按商品建账**。盘点存货后，在「登记入库、退货或库存调整」选择期初入库，填写数量和单位成本。无期初存货可直接采购入库。采购入库和采购退货须选择供应商；已下架商品禁止采购入库，仍可处理尾货退货或损耗。已有流水的商品不可再次登记期初或修改规格、计量单位。
 2. **配送出库**。采用单仓、移动加权平均成本。按实际配送数量扣减，补送单实送时单独扣减。库存不足会撤回整次配送登记。更正减少实送量时按原出库成本比例冲回，增加时按当前均价扣减。未建账商品仍可配送，历史订单不会补扣。
 3. **损耗和调整**。盘盈须填写单价，盘亏、损耗及采购退货按当前库存均价冲减。请填写原因或凭证号。采购退货只处理库存，不生成供应商退款或应付凭证。
-4. **查看毛利**。库存显示当前结存，流水按登记月筛选。销售毛利按送货月份汇总已完成订单的实送收入减去出库成本，不扣损耗或其他经营费用。缺成本或售价的明细不参加汇总，页面单独显示行数。
+4. **查看毛利与导出**。库存显示当前结存，流水按登记月筛选并展示入库单价，右上角可导出当前结存与月度流水 Excel。销售毛利按送货月份汇总已完成订单的实送收入减去出库成本，并单独统计当月库存净损耗及扣损耗后参考毛利（未扣其他经营费用）。缺成本或售价的明细不参加汇总，页面单独显示行数。
 
 ## V1.0 运维指南
 
 管理员在「合同与追溯 → 操作日志」按姓名或账号、业务对象组合查询。订单以订单号为检索对象，数量变更值按百分之一计量单位存储。
+
+- **修改与重置密码**：所有登录账号均可在页面右上角用户菜单自助修改密码；管理员可在服务器上运行 `php artisan procurement:password 账号名` 交互式重置任意账号密码。
+- **代客下单与后台撤单**：管理员可在「配送管理 → 代客下单」跨截单时间录入急单，并在未配送完成的订单详情页填写原因执行后台撤单。
 
 ### 每日备份
 
@@ -75,7 +80,7 @@
 
 - 运行 `php artisan schedule:list` 查看计划，运行 `php artisan procurement:backup` 立即备份并输出备份名。
 - 备份保存在 `storage/backups/<备份名>/`，包含数据库、`storage/app/private` 下的附件和 SHA-256 清单。数据库和文件分步复制，需要严格一致时先暂停写入。
-- 备份含客户数据，未加密。限制目录访问，另存加密异地副本，定期检查可用空间并按需清理。系统不会自动删除历史备份。另行妥善保管 `.env` 和应用密钥。
+- 备份含客户数据，未加密。限制目录访问，另存加密异地副本。系统默认在备份后自动清理超过 `BACKUP_KEEP_DAYS`（默认 30 天）的过期备份且至少保留最新 1 份，可设为 `0` 或使用 `--keep=0` 关闭自动清理。另行妥善保管 `.env` 和应用密钥。
 
 ### 恢复演练
 

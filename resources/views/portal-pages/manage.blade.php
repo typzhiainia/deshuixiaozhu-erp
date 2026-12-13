@@ -48,9 +48,16 @@ use App\Services\Billing;
     @endforeach
 </section>
 <section class="panel settings-panel" id="products">
+    @php
+        $exportQuery = array_filter(['q' => $query, 'category' => $selectedCategory, 'stock' => $stock]);
+    @endphp
     <header class="settings-panel-head">
         <h2>商品管理</h2>
-        <a class="primary button" href="#new-product" data-open-details="new-product">新增商品</a>
+        <div class="settings-panel-actions">
+            <a class="button" href="/admin/products/export{{ $exportQuery ? '?'.http_build_query($exportQuery) : '' }}">导出商品</a>
+            <a class="button" href="#import-products" data-open-details="import-products">批量导入</a>
+            <a class="primary button" href="#new-product" data-open-details="new-product">新增商品</a>
+        </div>
     </header>
     <form class="filter settings-filter" method="get" action="/admin/manage#products">
         <label>商品名称<input type="search" name="q" value="{{ $query }}" maxlength="80" placeholder="输入商品名称"></label>
@@ -70,6 +77,18 @@ use App\Services\Billing;
         <button class="primary">筛选</button>
         <a href="/admin/manage#products">重置</a>
     </form>
+    <details id="import-products" class="settings-create" @if($errors->has('file')) open @endif>
+        <summary>批量导入 / 批量改价（Excel / CSV）</summary>
+        <form method="post" action="/admin/products/import" class="form-grid" enctype="multipart/form-data">@csrf
+            <label class="span">选择表格文件（.xlsx 或 .csv）
+                <input type="file" name="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" required>
+            </label>
+            <div class="span">
+                <p class="muted" style="margin:0 0 10px">支持直接导出当前商品表修改单价或状态后重新导入。填写「商品ID」时按 ID 更新；未填 ID 时按「商品名称 + 规格 + 计量单位」匹配更新或自动新增。<a href="/admin/products/export?template=1">下载导入模板 (.xlsx)</a></p>
+                <button class="primary">开始导入</button>
+            </div>
+        </form>
+    </details>
     <details id="new-product" class="settings-create">
         <summary>新增商品表单</summary>
         @include('product-form',['p'=>null])

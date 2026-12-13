@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\OperationLog;
 use App\Services\OrderRecords;
+use App\Services\ProductOrder;
 use App\Services\Quantity;
 use App\Services\Schedule;
 use Illuminate\Http\Request;
@@ -18,18 +19,107 @@ class OrderController
         $data=$request->validate(['delivery_date'=>'required|date_format:Y-m-d','token'=>'required|uuid','note'=>'nullable|string|max:500','site_id'=>'nullable|integer']);
         $items=array_filter(Quantity::fromRequest($request));
         $user=$request->user();
-        $id=DB::transaction(function () use ($data,$items,$user) {
-            $unit=DB::table('units')->lockForUpdate()->find($user->unit_id);
+        $id=$this->placeOrder((int)$user->unit_id,$user->id,$data['delivery_date'],Schedule::firstDay(),$data['token'],isset($data['site_id'])?(int)$data['site_id']:null,$data['note']??'',$items,'提交订货单');
+        return redirect('/orders/'.$id)->with('message','订货单已提交。');
+    }
+
+    public function adminCreate(Request $request)
+    {
+        $data = $request->validate([
+            'unit_id' => 'nullable|integer|exists:units,id',
+            'delivery_date' => 'nullable|date_format:Y-m-d',
+        ]);
+        $units = DB::table('units')->orderBy('name')->get();
+        $selectedUnitId = isset($data['unit_id']) ? (int) $data['unit_id'] : (int) ($units->first()?->id ?? 0);
+        $day = $data['delivery_date'] ?? Schedule::firstDay();
+        $sites = $selectedUnitId
+            ? DB::table('delivery_sites')->where('unit_id', $selectedUnitId)->where('active', true)->orderBy('id')->get()
+            : collect();
+        $prices = $selectedUnitId
+            ? DB::table('contract_prices')->where('unit_id', $selectedUnitId)->where('effective_on', '<=', $day)
+                ->orderByDesc('effective_on')->get()->unique('product_id')->keyBy('product_id')
+            : collect();
+        $products = ProductOrder::apply(DB::table('products')->where('active', true))->get()->map(function ($product) use ($prices) {
+            $product->effective_price_cents = $prices->get($product->id)->price_cents ?? $product->price_cents;
+            return $product;
+        })->filter(fn ($product) => $product->effective_price_cents !== null)->values();
+
+        return view('portal', [
+            'page' => 'admin-order',
+            'units' => $units,
+            'selectedUnitId' => $selectedUnitId,
+            'day' => $day,
+            'minDay' => now()->toDateString(),
+            'maxDay' => now()->addDays(60)->toDateString(),
+            'sites' => $sites,
+            'products' => $products,
+            'token' => (string) Str::uuid(),
+        ]);
+    }
+
+    public function adminSubmit(Request $request)
+    {
+        $data = $request->validate([
+            'unit_id' => 'required|integer|exists:units,id',
+            'delivery_date' => 'required|date_format:Y-m-d',
+            'token' => 'required|uuid',
+            'note' => 'nullable|string|max:500',
+            'site_id' => 'nullable|integer',
+        ]);
+        $items = array_filter(Quantity::fromRequest($request));
+        $id = $this->placeOrder(
+            (int) $data['unit_id'],
+            $request->user()->id,
+            $data['delivery_date'],
+            now()->toDateString(),
+            $data['token'],
+            isset($data['site_id']) ? (int) $data['site_id'] : null,
+            $data['note'] ?? '',
+            $items,
+            '代客提交订货单'
+        );
+
+        return redirect('/orders/'.$id)->with('message', '代客订货单已提交。');
+    }
+
+    public function adminCancel(Request $request, int $id)
+    {
+        $data = $request->validate(['version' => 'required|integer|min:1', 'reason' => 'required|string|max:200']);
+        DB::transaction(function () use ($request, $id, $data) {
+            $order = OrderRecords::findFor($request->user(), $id, true);
+            OrderRecords::requireSubmittedVersion($order, $data['version']);
+            if ($order->source_order_id) {
+                throw ValidationException::withMessages(['order' => '补送数量由原单的实送差额生成，请在原单更正。']);
+            }
+            if (DB::table('delivery_batches')->whereIn('order_line_id', DB::table('order_lines')->where('order_id', $id)->select('id'))->exists()) {
+                throw ValidationException::withMessages(['order' => '订单已登记配送批次，请先撤销批次后再撤销订单。']);
+            }
+            DB::table('orders')->whereId($id)->update([
+                'status' => 'cancelled',
+                'version' => $order->version + 1,
+                'updated_at' => now(),
+            ]);
+            OperationLog::record($request->user()->id, '后台撤销订货单', $order->number, [
+                '原版本' => $order->version, '新版本' => $order->version + 1, '原因' => $data['reason'],
+            ]);
+        }, 3);
+
+        return back()->with('message', '订单已撤销。');
+    }
+
+    private function placeOrder(int $unitId, int $actorId, string $day, string $minDay, string $token, ?int $siteId, string $note, array $items, string $action): int
+    {
+        return DB::transaction(function () use ($unitId, $actorId, $day, $minDay, $token, $siteId, $note, $items, $action) {
+            $unit=DB::table('units')->lockForUpdate()->find($unitId);
             abort_unless($unit,403);
-            $prior=DB::table('orders')->where(['unit_id'=>$unit->id,'submit_token'=>$data['token']])->first();
+            $prior=DB::table('orders')->where(['unit_id'=>$unit->id,'submit_token'=>$token])->first();
             if ($prior) return $prior->id;
-            $day=$data['delivery_date'];
-            if ($day<Schedule::firstDay() || $day>now()->addDays(60)->toDateString()) {
+            if ($day<$minDay || $day>now()->addDays(60)->toDateString()) {
                 throw ValidationException::withMessages(['delivery_date'=>'请选择可订范围内的送货日期。']);
             }
             $site=null;
-            if (!empty($data['site_id'])) {
-                $site=DB::table('delivery_sites')->where('unit_id',$unit->id)->where('active',true)->find($data['site_id']);
+            if ($siteId) {
+                $site=DB::table('delivery_sites')->where('unit_id',$unit->id)->where('active',true)->find($siteId);
                 if (!$site) throw ValidationException::withMessages(['site_id'=>'请选择本单位启用的收货点。']);
             }
             if ($unit->billing_entity_id) DB::table('billing_entities')->lockForUpdate()->find($unit->billing_entity_id);
@@ -48,24 +138,23 @@ class OrderController
             }
             $number='CG'.now()->format('ymd').strtoupper(Str::random(12));
             $id=DB::table('orders')->insertGetId([
-                'unit_id'=>$unit->id,'user_id'=>$user->id,'submit_token'=>$data['token'],
+                'unit_id'=>$unit->id,'user_id'=>$actorId,'submit_token'=>$token,
                 'number'=>$number,
                 'delivery_date'=>$day,'cutoff_at'=>Schedule::cutoff($day)->toDateTimeString(),
                 'unit_name'=>$unit->name,'contact'=>$site->contact??$unit->contact,'phone'=>$site->phone??$unit->phone,
                 'address'=>$site->address??$unit->address,'delivery_site_name'=>$site->name??null,
                 'billing_entity_id'=>$unit->billing_entity_id,
-                'note'=>$data['note']??'','created_at'=>now(),'updated_at'=>now(),
+                'note'=>$note,'created_at'=>now(),'updated_at'=>now(),
             ]);
             foreach ($products as $p) {
                 DB::table('order_lines')->insert(['order_id'=>$id,'product_id'=>$p->id,'name'=>$p->name,
                     'price_cents'=>$prices->get($p->id)->price_cents??$p->price_cents,'trace_required'=>$p->trace_required,'spec'=>$p->spec,'measure'=>$p->measure,'requested'=>$items[$p->id]]);
             }
-            OperationLog::record($user->id, '提交订货单', $number, [
-                '送货日期'=>$day, '商品数量（百分之一计量单位）'=>$items,
+            OperationLog::record($actorId, $action, $number, [
+                '采购单位'=>$unit->name, '送货日期'=>$day, '商品数量（百分之一计量单位）'=>$items,
             ]);
             return $id;
         },3);
-        return redirect('/orders/'.$id)->with('message','订货单已提交。');
     }
 
     public function orders(Request $request)

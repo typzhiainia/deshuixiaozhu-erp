@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Services\Billing;
 use App\Services\Inventory;
+use App\Services\Quantity;
+use App\Services\Workbook;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -11,58 +13,133 @@ use Illuminate\Validation\Rule;
 
 class InventoryController
 {
-    public function index(Request $request)
+    private function context(Request $request): array
     {
         $data = $request->validate([
-            'month'=>'nullable|date_format:Y-m','product'=>'nullable|integer|exists:products,id',
+            'month' => 'nullable|date_format:Y-m',
+            'product' => 'nullable|integer|exists:products,id',
         ]);
         $month = $data['month'] ?? now()->format('Y-m');
-        $start = Carbon::createFromFormat('!Y-m',$month);
+        $start = Carbon::createFromFormat('!Y-m', $month);
         $end = $start->copy()->addMonth();
-        $selected = $data['product'] ?? null;
-        $products = DB::table('products')->orderBy('name')->get();
-        $suppliers = DB::table('upstream_suppliers')->where('active',true)->orderBy('name')->get();
-        $latest = DB::table('stock_movements')->selectRaw('MAX(id)')->groupBy('product_id');
-        $stock = DB::table('stock_movements')->whereIn('id',$latest)
-            ->when($selected,fn($q)=>$q->where('product_id',$selected))->get()->keyBy('product_id');
-        $history = DB::table('stock_movements as m')
-            ->where('m.created_at','>=',$start)->where('m.created_at','<',$end)
-            ->when($selected,fn($q)=>$q->where('m.product_id',$selected))
-            ->join('products as p','p.id','=','m.product_id')->join('users as u','u.id','=','m.user_id')
-            ->leftJoin('upstream_suppliers as s','s.id','=','m.supplier_id')
-            ->leftJoin('order_lines as l','l.id','=','m.order_line_id')->leftJoin('orders as o','o.id','=','l.order_id')
-            ->select('m.*','p.name','p.spec','p.measure','u.name as actor','s.name as supplier','o.number','l.order_id')
-            ->latest('m.id')->paginate(25)->withQueryString();
+        $selected = isset($data['product']) ? (int) $data['product'] : null;
 
-        $sales = DB::table('orders as o')->join('order_lines as l','o.id','=','l.order_id')
-            ->where('o.status','delivered')->where('l.actual','>',0)
-            ->where('o.delivery_date','>=',$start->toDateString())->where('o.delivery_date','<',$end->toDateString())
-            ->when($selected,fn($q)=>$q->where('l.product_id',$selected))
-            ->select('l.price_cents','l.actual','l.cost_cents')->cursor();
+        $products = DB::table('products')->orderByDesc('active')->orderBy('name')->get();
+        $suppliers = DB::table('upstream_suppliers')->where('active', true)->orderBy('name')->get();
+        $latest = DB::table('stock_movements')->selectRaw('MAX(id)')->groupBy('product_id');
+        $allStock = DB::table('stock_movements')->whereIn('id', $latest)->get()->keyBy('product_id');
+        $totalTracked = $allStock->count();
+        $stock = $selected ? $allStock->only([$selected]) : $allStock;
+
+        $historyQuery = DB::table('stock_movements as m')
+            ->where('m.created_at', '>=', $start)->where('m.created_at', '<', $end)
+            ->when($selected, fn ($q) => $q->where('m.product_id', $selected))
+            ->join('products as p', 'p.id', '=', 'm.product_id')
+            ->join('users as u', 'u.id', '=', 'm.user_id')
+            ->leftJoin('upstream_suppliers as s', 's.id', '=', 'm.supplier_id')
+            ->leftJoin('order_lines as l', 'l.id', '=', 'm.order_line_id')
+            ->leftJoin('orders as o', 'o.id', '=', 'l.order_id')
+            ->select('m.*', 'p.name', 'p.spec', 'p.measure', 'u.name as actor', 's.name as supplier', 'o.number', 'l.order_id')
+            ->latest('m.id');
+
+        $sales = DB::table('orders as o')->join('order_lines as l', 'o.id', '=', 'l.order_id')
+            ->where('o.status', 'delivered')->where('l.actual', '>', 0)
+            ->where('o.delivery_date', '>=', $start->toDateString())->where('o.delivery_date', '<', $end->toDateString())
+            ->when($selected, fn ($q) => $q->where('l.product_id', $selected))
+            ->select('l.price_cents', 'l.actual', 'l.cost_cents')->cursor();
         $revenue = $cost = $missing = 0;
         foreach ($sales as $line) {
             if ($line->cost_cents === null || $line->price_cents === null) {
                 $missing++;
                 continue;
             }
-            $revenue += Billing::line($line->price_cents,$line->actual);
+            $revenue += Billing::line($line->price_cents, $line->actual);
             $cost += $line->cost_cents;
         }
-        return view('portal',compact('products','suppliers','stock','history','revenue','cost','missing','month','selected')
-            + ['page'=>'inventory']);
+
+        $shrinkage = -(int) DB::table('stock_movements')
+            ->where('created_at', '>=', $start)->where('created_at', '<', $end)
+            ->when($selected, fn ($q) => $q->where('product_id', $selected))
+            ->whereIn('kind', ['loss', 'short', 'gain'])
+            ->sum('value_cents');
+
+        return compact('products', 'suppliers', 'stock', 'totalTracked', 'historyQuery', 'revenue', 'cost', 'missing', 'shrinkage', 'month', 'selected');
+    }
+
+    public function index(Request $request)
+    {
+        $ctx = $this->context($request);
+        $history = $ctx['historyQuery']->paginate(25)->withQueryString();
+        unset($ctx['historyQuery']);
+
+        return view('portal', $ctx + compact('history') + ['page' => 'inventory']);
+    }
+
+    public function export(Request $request)
+    {
+        $ctx = $this->context($request);
+        $stockRows = [['商品ID', '商品名称', '规格', '计量单位', '商品状态', '可用库存', '移动均价（元）', '库存价值（元）']];
+        foreach ($ctx['products'] as $p) {
+            if ($ctx['selected'] && (int) $p->id !== $ctx['selected']) continue;
+            $row = $ctx['stock']->get($p->id);
+            if (!$ctx['selected'] && !$p->active && (!$row || !$row->balance)) continue;
+            $stockRows[] = [
+                (int) $p->id,
+                $p->name,
+                $p->spec,
+                $p->measure,
+                $p->active ? '可订' : '已下架',
+                $row ? $row->balance / 100 : '未建账',
+                $row?->balance ? round($row->balance_cents / $row->balance, 2) : '',
+                $row ? $row->balance_cents / 100 : '',
+            ];
+        }
+
+        $historyRows = [['流水号', '登记时间', '业务类型', '商品名称', '规格', '计量单位', '数量变动', '入库单价（元）', '价值变动（元）', '变动后结存', '来源单号/供应商', '经办人', '备注']];
+        foreach ($ctx['historyQuery']->cursor() as $m) {
+            $historyRows[] = [
+                (int) $m->id,
+                (string) $m->created_at,
+                Inventory::LABELS[$m->kind] ?? $m->kind,
+                $m->name,
+                $m->spec,
+                $m->measure,
+                $m->quantity / 100,
+                $m->unit_cost_cents === null ? '' : $m->unit_cost_cents / 100,
+                $m->value_cents / 100,
+                $m->balance / 100,
+                $m->number ?? ($m->supplier ?? ''),
+                $m->actor,
+                $m->note,
+            ];
+        }
+
+        return response()->download(
+            Workbook::make(['当前结存' => $stockRows, $ctx['month'].'库存流水' => $historyRows]),
+            '进销存-'.$ctx['month'].'.xlsx',
+            ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
+        )->deleteFileAfterSend();
     }
 
     public function store(Request $request)
     {
         $data = $request->validate([
-            'token'=>'required|uuid','kind'=>['required',Rule::in(array_keys(Inventory::MANUAL))],
-            'product_id'=>'required|integer|exists:products,id',
-            'quantity'=>['required','numeric','min:0.01','regex:/^\d{1,6}(\.\d{1,2})?$/D'],
-            'unit_cost'=>['required_if:kind,purchase,opening,gain','nullable','numeric','min:0','regex:/^\d{1,6}(\.\d{1,2})?$/D'],
-            'supplier_id'=>'required_if:kind,purchase,return|nullable|integer|exists:upstream_suppliers,id',
-            'note'=>'required_if:kind,loss,return,short,gain|nullable|string|max:200',
+            'token' => 'required|uuid',
+            'kind' => ['required', Rule::in(array_keys(Inventory::MANUAL))],
+            'product_id' => 'required|integer|exists:products,id',
+            'quantity' => ['required', 'numeric', 'min:0.01', 'regex:/^\d{1,6}(\.\d{1,2})?$/D'],
+            'unit_cost' => ['required_if:kind,purchase,opening,gain', 'nullable', 'numeric', 'min:0', 'regex:/^\d{1,6}(\.\d{1,2})?$/D'],
+            'supplier_id' => 'required_if:kind,purchase,return|nullable|integer|exists:upstream_suppliers,id',
+            'note' => 'required_if:kind,loss,return,short,gain|nullable|string|max:200',
+            'filter_month' => 'nullable|date_format:Y-m',
+            'filter_product' => 'nullable|integer|exists:products,id',
         ]);
-        Inventory::record($data,$request->user()->id);
-        return redirect('/admin/inventory?product='.$data['product_id'])->with('message','库存流水已登记。');
+        Inventory::record($data, $request->user()->id);
+        $query = array_filter([
+            'month' => $data['filter_month'] ?? null,
+            'product' => $data['filter_product'] ?? null,
+        ]);
+
+        return redirect('/admin/inventory'.($query ? '?'.http_build_query($query) : ''))->with('message', '库存流水已登记。');
     }
 }

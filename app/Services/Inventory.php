@@ -33,6 +33,9 @@ class Inventory
             if (DB::table('stock_movements')->where('token',$data['token'])->lockForUpdate()->first()) return;
             $last = self::latest($product->id);
             $kind = $data['kind'];
+            if ($kind === 'purchase' && !$product->active) {
+                throw ValidationException::withMessages(['product_id' => '已下架商品不能采购入库，请先在基础设置恢复可订。']);
+            }
             $in = in_array($kind,self::INBOUND,true);
             $price = $in ? Quantity::parse($data['unit_cost']) : null;
             $qty = Quantity::parse($data['quantity']);
@@ -78,7 +81,7 @@ class Inventory
         $amount = (int)($last->balance_cents ?? 0);
         $balance = $stock + $qty;
         if ($balance < 0) {
-            throw ValidationException::withMessages(['quantity'=>$product->name.'库存不足，剩余 '.Quantity::show($stock).$product->measure.'，请先入库。']);
+            throw ValidationException::withMessages(['quantity'=>$product->name.'库存不足，剩余 '.Quantity::show($stock).$product->measure.'，请由管理员先登记入库。']);
         }
         if ($balance > 999999999 || !$qty) {
             throw ValidationException::withMessages(['quantity'=>'变动数量不能为零，结存不能超过 9999999.99。']);
