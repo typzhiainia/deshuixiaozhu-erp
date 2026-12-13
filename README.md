@@ -6,7 +6,7 @@
 
 ## 开发路线图
 
-当前正在开发 **V1.0 社区版**。勾选项表示已实现的功能，后续版本为开发计划。
+当前版本为 **V1.0 社区版**。勾选项表示已实现的功能，后续版本为开发计划。
 
 ### V1.0 · 完善开源社区版
 
@@ -14,11 +14,11 @@
 - [x] 配送、补送、打印和 Excel 导出
 - [x] 月度对账、发票管理和回款统计
 - [x] 订单提交、修改和撤销审计，补送统计去重
-- [ ] 继续排查业务问题，完善角色权限、账期冻结和并发测试
-- [ ] 完善操作审计，支持按操作人和业务单号追查变更
-- [ ] 自动备份数据库及业务附件，验证恢复流程
-- [ ] 优化移动端订货与配送体验
-- [ ] 提供在线安装向导
+- [x] 角色及订单可见性、账期冻结与重复提交回归验证
+- [x] 操作日志按姓名、账号和业务单号组合筛选
+- [x] 数据库与附件定时备份、校验和独立目录恢复
+- [x] 手机端订货数量调整、实送登记和缺货处理
+- [x] 首次安装向导和一次性管理员设置
 
 ### V1.1 · 进销存管理
 
@@ -47,13 +47,36 @@
 
 1. 进入项目目录，执行 `mkdir -p storage/framework/views storage/framework/sessions storage/framework/cache/data storage/logs storage/app/private`。执行 `composer install --no-dev --optimize-autoloader`。
 2. 复制 `.env.example` 为 `.env`，填写数据库、正式 HTTPS 地址和截单时间。数据库需要提前建立。
-3. 运行 `php artisan key:generate`、`php artisan migrate --force`、`php artisan procurement:admin admin`。按提示设置管理员密码。
+3. 运行 `php artisan key:generate`。首次安装使用独立空库，已有系统升级请保留原密钥和配置，先备份再运行 `php artisan migrate --force`。
 4. 将网站根目录指向 `public/`，并给 Web 服务用户授予 `storage/` 和 `bootstrap/cache/` 的写入权限。Nginx 对不存在的路径转交 `index.php`，例如 `try_files $uri $uri/ /index.php?$query_string;`。Apache 可使用随包附带的 `public/.htaccess`。
-5. 管理员登录后，在「基础设置」开户并增加商品。上传 PDF 上限为 10 MB，请将 PHP 的 `upload_max_filesize` 和 `post_max_size` 设为至少 12 MB。
+5. 使用与 PHP 网站进程相同的系统用户运行 `php artisan procurement:install`，命令将执行迁移并显示 15 分钟有效的安装码。通过 HTTPS 打开 `/install`，输入安装码，设置管理员账号与密码。首次创建成功后入口关闭。也可跳过网页向导，直接执行 `php artisan migrate --force` 和 `php artisan procurement:admin admin`。
+6. 管理员登录后，在「基础设置」开户并增加商品。上传 PDF 上限为 10 MB，请将 PHP 的 `upload_max_filesize` 和 `post_max_size` 设为至少 12 MB。
+
+## V1.0 运维指南
+
+管理员在「合同与追溯 → 操作日志」按姓名或账号、业务对象组合查询。订单以订单号为检索对象，数量变更值按百分之一计量单位存储。
+
+### 每日备份
+
+在部署服务器上为应用用户配置以下 cron 任务，将路径改为实际项目目录。Laravel 调度器每天北京时间 02:00 执行备份。MySQL 环境需安装匹配的 `mysqldump`，确保调度进程能找到该命令。
+
+```cron
+* * * * * cd /path/to/deshuixiaozhu-erp && php artisan schedule:run >> storage/logs/scheduler.log 2>&1
+```
+
+- 运行 `php artisan schedule:list` 查看计划，运行 `php artisan procurement:backup` 立即备份并输出备份名。
+- 备份保存在 `storage/backups/<备份名>/`，包含数据库、`storage/app/private` 下的附件和 SHA-256 清单。数据库和文件分步复制，需要严格一致时先暂停写入。
+- 备份含客户数据，未加密。限制目录访问，另存加密异地副本，定期检查可用空间并按需清理。系统不会自动删除历史备份。另行妥善保管 `.env` 和应用密钥。
+
+### 恢复演练
+
+1. 仅使用可信备份。运行 `php artisan procurement:restore 备份名`，程序校验文件并输出独立恢复目录，原库和附件保持不变。
+2. 在隔离环境中，SQLite 可将 `DB_DATABASE` 指向恢复目录内的 `database.sqlite`。MySQL 需先新建空库，再执行 `mysql -u 用户名 -p 新库名 < 恢复目录/database.sql`。
+3. 将恢复目录的 `private/`（如有）复制到隔离环境的 `storage/app/private/`，核对订单、对账金额和附件。正式切换前停止写入并保留回退副本。
 
 ## 验证
 
-启用 PDO SQLite 后，运行 `php tests/ledger.php` 检查月度账款，运行 `php tests/orders.php` 检查订单、补送统计和操作审计。两项测试均使用内存数据库。
+启用 PDO SQLite 后，运行 `php tests/ledger.php` 检查月度账款，运行 `php tests/orders.php` 检查订单、补送统计和操作审计。运行 `php tests/backup.php` 检查备份恢复和损坏检测。三项测试均使用内存数据库。
 
 ## 许可证
 

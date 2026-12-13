@@ -34,7 +34,7 @@ class OrderController
             }
             if ($unit->billing_entity_id) DB::table('billing_entities')->lockForUpdate()->find($unit->billing_entity_id);
             $subject=$unit->billing_entity_id ? 'entity-'.$unit->billing_entity_id : 'unit-'.$unit->id;
-            if (DB::table('statements')->where(['subject'=>$subject,'period'=>substr($day,0,7)])->exists()) {
+            if (DB::table('statements')->where(['subject'=>$subject,'period'=>substr($day,0,7)])->lockForUpdate()->first()) {
                 throw ValidationException::withMessages(['delivery_date'=>'该送货月份已确认对账，请选择其他日期或联系配送方。']);
             }
             $prices=DB::table('contract_prices')->where('unit_id',$unit->id)->whereIn('product_id',array_keys($items))

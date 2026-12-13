@@ -57,14 +57,14 @@ use App\Services\Quantity;
 <div class="detail-data"><div><span>送货单位</span><strong>{{ $order->unit_name }}</strong></div><div><span>送货日期</span><strong>{{ $order->delivery_date }}</strong></div><div><span>收货人</span><strong>{{ $order->contact }} · {{ $order->phone }}</strong></div><div><span>地址</span><strong>{{ $order->delivery_site_name ? $order->delivery_site_name.' · ' : '' }}{{ $order->address }}</strong></div></div>
 @if(!$admin && $order->status==='submitted')<p class="no-print">改单截止时间 {{ substr($order->cutoff_at,0,16) }}</p>@endif
 <form method="post" action="/{{ $deliverable?'admin/':'' }}orders/{{ $order->id }}/{{ $deliverable?'deliver':'change' }}">@csrf<input type="hidden" name="version" value="{{ $order->version }}">
-<div class="table-wrap"><table><thead><tr><th>商品</th><th>规格</th><th>订购数量</th><th>实送数量</th>@if($deliverable || $order->status==='delivered')<th>少送处理</th>@endif @if($canSeePrices)<th class="no-print">单价</th><th class="no-print">订购金额</th><th class="no-print">实送金额</th>@endif</tr></thead><tbody>
+<div class="table-wrap order-lines"><table><thead><tr><th>商品</th><th>规格</th><th>订购数量</th><th>实送数量</th>@if($deliverable || $order->status==='delivered')<th>少送处理</th>@endif @if($canSeePrices)<th class="no-print">单价</th><th class="no-print">订购金额</th><th class="no-print">实送金额</th>@endif</tr></thead><tbody>
 @foreach($lines as $line)
 @if($line->requested>0 || $editable)
-<tr><td>{{ $line->name }}</td><td>{{ $line->spec }}</td>
-<td>@if($editable)<input class="small-input" aria-label="{{ $line->name }}订购数量" type="number" min="0" max="999999.99" step="0.01" required name="items[{{ $line->id }}]" value="{{ old('items.'.$line->id,Quantity::show($line->requested)) }}">@else{{ Quantity::show($line->requested) }}@endif {{ $line->measure }}</td>
-<td>@if($deliverable)<input class="small-input no-print" aria-label="{{ $line->name }}实送数量" type="number" min="0" max="999999.99" step="0.01" required name="items[{{ $line->id }}]" value="{{ old('items.'.$line->id,Quantity::show($line->actual??$line->requested)) }}"><span class="print-only">{{ $line->actual===null?'________':Quantity::show($line->actual) }}</span>@else{{ $line->actual===null?'—':Quantity::show($line->actual) }}@endif</td>
+<tr><td data-label="商品">{{ $line->name }}</td><td data-label="规格">{{ $line->spec }}</td>
+<td data-label="订购数量">@if($editable)<input class="small-input" aria-label="{{ $line->name }}订购数量" type="number" inputmode="decimal" min="0" max="999999.99" step="0.01" required name="items[{{ $line->id }}]" value="{{ old('items.'.$line->id,Quantity::show($line->requested)) }}">@else{{ Quantity::show($line->requested) }}@endif {{ $line->measure }}</td>
+<td data-label="实送数量">@if($deliverable)<input class="small-input no-print" aria-label="{{ $line->name }}实送数量" type="number" inputmode="decimal" min="0" max="999999.99" step="0.01" required name="items[{{ $line->id }}]" value="{{ old('items.'.$line->id,Quantity::show($line->actual??$line->requested)) }}"><span class="print-only">{{ $line->actual===null?'________':Quantity::show($line->actual) }}</span>@else{{ $line->actual===null?'—':Quantity::show($line->actual) }}@endif</td>
 @if($deliverable || $order->status==='delivered')
-<td>@if($deliverable)
+<td data-label="少送处理">@if($deliverable)
 <select name="shortages[{{ $line->id }}]" aria-label="{{ $line->name }}少送处理">
 <option value="">足量配送</option>
 <option value="close" @selected(old('shortages.'.$line->id,$line->shortage_action)==='close')>少送结清</option>
@@ -73,9 +73,9 @@ use App\Services\Quantity;
 @else{{ match($line->shortage_action){'close'=>'少送结清','resend'=>'安排补送',default=>'—'} }}@endif</td>
 @endif
 @if($canSeePrices)
-<td class="no-print">{{ Billing::show($line->price_cents) }}</td>
-<td class="no-print">{{ Billing::show(Billing::line($line->price_cents,$line->requested)) }}</td>
-<td class="no-print">{{ $line->actual===null?'—':Billing::show(Billing::line($line->price_cents,$line->actual)) }}</td>
+<td class="no-print" data-label="单价">{{ Billing::show($line->price_cents) }}</td>
+<td class="no-print" data-label="订购金额">{{ Billing::show(Billing::line($line->price_cents,$line->requested)) }}</td>
+<td class="no-print" data-label="实送金额">{{ $line->actual===null?'—':Billing::show(Billing::line($line->price_cents,$line->actual)) }}</td>
 @endif
 </tr>
 @endif

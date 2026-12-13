@@ -82,3 +82,6 @@ Route::middleware(['auth','role:admin,finance'])->prefix('admin')->group(functio
     Route::post('/orders/{id}/lines/{line}/legacy-price',[FulfillmentController::class,'priceLegacyLine'])->whereNumber(['id','line']);
     Route::post('/invoices',[InvoiceController::class,'upload']);
 });
+
+Route::match(['get','post'], '/install', \App\Http\Controllers\InstallController::class)
+    ->middleware(['guest','throttle:10,1']);

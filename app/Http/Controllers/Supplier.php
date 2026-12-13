@@ -18,6 +18,8 @@ class Supplier
     {
         $data = $request->validate([
             'tab' => 'nullable|in:entities,sites,prices,batches,logs',
+            'actor' => 'nullable|string|max:80',
+            'target' => 'nullable|string|max:120',
             'lot' => 'nullable|string|max:80',
         ]);
         $lot = $data['lot'] ?? null;
@@ -63,7 +65,12 @@ class Supplier
             : null;
         $logs = $activeTab === 'logs'
             ? DB::table('operation_logs as l')->join('users as u', 'u.id', '=', 'l.user_id')
-                ->select('l.*', 'u.name as actor')->latest('l.id')->paginate(20, ['*'], 'log_page')->withQueryString()
+                ->when(filled($data['actor'] ?? null), fn($q) => $q->where(function ($sub) use ($data) {
+                    $term = '%'.$data['actor'].'%';
+                    $sub->whereLike('u.name', $term)->orWhereLike('u.username', $term);
+                }))
+                ->when(filled($data['target'] ?? null), fn($q) => $q->whereLike('l.target', '%'.$data['target'].'%'))
+                ->select('u.username', 'l.*', 'u.name as actor')->latest('l.id')->paginate(20, ['*'], 'log_page')->withQueryString()
             : null;
 
         return view('portal', compact('activeTab', 'tabCounts', 'lot', 'units', 'products', 'entities', 'sites', 'prices', 'batches', 'logs') + ['page' => 'supplier']);

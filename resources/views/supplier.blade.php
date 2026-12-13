@@ -99,10 +99,16 @@ $supplierTabs = [
 @elseif($activeTab === 'logs')
 <section class="panel">
     <h2>操作日志</h2>
+    <form method="get" class="filter" action="/admin/supplier">
+        <input type="hidden" name="tab" value="logs">
+        <label>操作人<input name="actor" maxlength="80" placeholder="姓名或账号" value="{{ request('actor') }}"></label>
+        <label>业务对象<input name="target" maxlength="120" placeholder="订单号、收款编号等" value="{{ request('target') }}"></label>
+        <button class="primary">查询</button><a href="/admin/supplier?tab=logs">清空筛选</a>
+    </form>
     <div class="table-wrap"><table>
         <thead><tr><th>时间</th><th>操作人</th><th>操作</th><th>对象</th><th>内容</th></tr></thead>
         <tbody>@forelse($logs as $entry)
-            <tr><td>{{ $entry->created_at }}</td><td>{{ $entry->actor }}</td><td>{{ $entry->action }}</td><td>{{ $entry->target }}</td>
+            <tr><td>{{ $entry->created_at }}</td><td>{{ $entry->actor }}（{{ $entry->username }}）</td><td>{{ $entry->action }}</td><td>{{ $entry->target }}</td>
                 <td><details><summary>查看内容</summary><pre class="log-content">{{ json_encode(json_decode($entry->changes), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT) }}</pre></details></td></tr>
         @empty<tr><td colspan="5">暂无操作记录。</td></tr>@endforelse</tbody>
     </table></div>

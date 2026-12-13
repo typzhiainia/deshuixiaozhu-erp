@@ -401,3 +401,34 @@ Artisan::command('procurement:demo-orders {--fresh : 清空演示订单后重新
     return 0;
 });
 
+
+Artisan::command('procurement:install', function () {
+    if (!config('app.key') || !is_writable(storage_path('framework')) ||
+        !extension_loaded('zip') || !extension_loaded('fileinfo')) {
+        $this->error('请检查 APP_KEY、storage/framework 写入权限及 ZIP、fileinfo 扩展。');
+        return 1;
+    }
+    $schema = Illuminate\Support\Facades\Schema::class;
+    if (($schema::hasTable('users') && User::exists()) ||
+        (!$schema::hasTable('migrations') && $schema::getTableListing())) {
+        $this->error('仅限首次安装，请使用独立的空数据库。');
+        return 1;
+    }
+    if ($this->call('migrate', ['--force'=>true]) !== 0 || User::exists()) return 1;
+    $code = bin2hex(random_bytes(16));
+    $path = storage_path('framework/install.key');
+    if (!file_put_contents($path, json_encode(['hash'=>hash('sha256',$code),'expires'=>time()+900]), LOCK_EX)) return 1;
+    chmod($path,0600);
+    $this->info("打开 /install 完成管理员设置。15 分钟内有效的安装码为 ".$code);
+})->purpose('初始化数据库并临时开启网页安装向导');
+
+Artisan::command('procurement:backup', function () {
+    $this->info(\App\Services\Backup::create());
+})->purpose('备份数据库和私有附件');
+
+Artisan::command('procurement:restore {name}', function () {
+    $this->info(\App\Services\Backup::restore($this->argument('name')));
+})->purpose('校验备份并恢复至独立目录，不覆盖线上数据');
+
+Illuminate\Support\Facades\Schedule::command('procurement:backup')
+    ->dailyAt('02:00')->withoutOverlapping(180);

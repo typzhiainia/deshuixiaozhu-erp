@@ -64,3 +64,39 @@ checkOrder($data['trend']['2026-12-02'] === [3600,2700], 'Original order mismatc
 checkOrder($data['trend']['2026-12-03'] === [0,900], 'Supplement double-counted');
 checkOrder((int)$data['ranking']->sole()->quantity === 800, 'Ranking mismatch');
 echo "Orders OK\n";
+$filter = Request::create('/admin/supplier','GET',[
+    'tab'=>'logs','actor'=>$buyer->name,'target'=>DB::table('orders')->find(1)->number,
+]);
+$logs = (new App\Http\Controllers\Supplier())->index($filter)->getData()['logs'];
+checkOrder($logs->total()===2, 'Incorrect audit filtering');
+$other = User::where('username','demo-b')->firstOrFail();
+$driver = new User(['role'=>'driver','active'=>true]);
+$driver->id = 999;
+foreach ([$other,$driver] as $actor) {
+    try {
+        $orders->detail(orderRequest($actor,[]),1);
+        throw new RuntimeException('Unexpected access');
+    } catch (Symfony\Component\HttpKernel\Exception\HttpException $error) {
+        checkOrder($error->getStatusCode() === 404,'Visibility error');
+    }
+}
+$finance = new App\Http\Controllers\Statements();
+$period = orderRequest($admin,['period'=>'2026-12']);
+$finance->confirm($period,'unit-1');
+$finance->confirm($period,'unit-1');
+checkOrder(DB::table('statements')->sole()->amount_cents === 3600, 'Duplicate confirmation');
+try {
+    $delivery->deliver(orderRequest($admin,['version'=>3,'reason'=>'调整','items'=>[1=>'7']]),1);
+    throw new RuntimeException('Locked order was changed');
+} catch (ValidationException $e) {
+    checkOrder(isset($e->errors()['reason']), 'Unexpected correction rejection');
+}
+$payload['token'] = (string) Str::uuid();
+$payload['delivery_date'] = '2026-12-05';
+try {
+    $orders->submit(orderRequest($buyer,$payload));
+    throw new RuntimeException('New order in locked period');
+} catch (ValidationException $e) {
+    checkOrder(str_contains($e->getMessage(),'对账'), 'Unexpected order rejection');
+}
+echo "Audit, access and statement locks OK\n";

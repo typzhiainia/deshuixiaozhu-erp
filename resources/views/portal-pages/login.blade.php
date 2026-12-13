@@ -17,6 +17,7 @@ $icon = function (string $paths) {
 <section class="login-form" aria-label="账号登录">
     <h1>账号登录</h1>
     <p class="login-tip">请使用门店采购员或粮油配送方管理员账号登录。</p>
+    @if(session('message'))<p role="status">{{ session('message') }}</p>@endif
     @if($errors->any())<div class="alert error" role="alert">{{ $errors->first() }}</div>@endif
     <form method="post" action="/login" class="stack">@csrf
     <label>账号<input name="username" value="{{ old('username') }}" autocomplete="username" required autofocus></label>
