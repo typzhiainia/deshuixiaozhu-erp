@@ -60,7 +60,7 @@ $iconSvg=function($paths){return '<svg viewBox="0 0 24 24" fill="none" stroke="c
 <a href="{{ ['/admin/deliveries?status=submitted','/admin/deliveries?status=dispatching','/admin/deliveries?status=delivered&settlement=pending'][$loop->index] }}"><span class="db-task-icon">{!! $iconSvg($taskIcons[$loop->index]) !!}</span><span>{{ $label }}</span><b>{{ $value }}</b></a>
 @endforeach</section>
 <section class="db-trend"><div class="db-head"><h2>订购与实送趋势</h2><nav>@foreach([7,30,90] as $range)<a href="{{ request()->fullUrlWithQuery(['days'=>$range]) }}" @if($days===$range) aria-current="page" @endif>{{ $range }} 天</a>@endforeach</nav></div>
-<p>绿色为订购金额，橙色为实送金额{{ $missing?'（仅含已定价商品）':'' }}</p>
+<p>绿色为原单订购金额，橙色为实送金额（含补送）{{ $missing?'（仅含已定价商品）':'' }}</p>
 <div class="trend-bars" role="group" aria-label="按送货日期展示订购与实送金额">
 @foreach($trend as $day=>$amounts)
 <div data-day="{{ $day }}" data-ordered="{{ Billing::show($amounts[0]) }}" data-delivered="{{ Billing::show($amounts[1]) }}">

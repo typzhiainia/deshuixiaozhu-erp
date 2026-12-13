@@ -30,11 +30,13 @@ class DashboardController
         }
         $lines = DB::table('orders as o')->join('order_lines as l','l.order_id','=','o.id')
             ->whereBetween('delivery_date',[array_key_first($trend),$today->toDateString()])
-            ->where('status','!=','cancelled')->select('delivery_date','status','l.requested','l.actual','l.price_cents')->cursor();
+            ->where('status','!=','cancelled')->where('l.requested','>',0)->select('delivery_date','status','o.source_order_id','l.requested','l.actual','l.price_cents')->cursor();
         $missing = false;
         foreach ($lines as $line) {
             $missing = $missing || $line->price_cents === null;
-            $trend[$line->delivery_date][0] += Billing::line($line->price_cents,$line->requested) ?? 0;
+            if ($line->source_order_id === null) {
+                $trend[$line->delivery_date][0] += Billing::line($line->price_cents,$line->requested) ?? 0;
+            }
             if ($line->status === 'delivered') $trend[$line->delivery_date][1] += Billing::line($line->price_cents,$line->actual) ?? 0;
         }
         $progress = ['submitted'=>0,'dispatching'=>0,'delivered'=>0,'cancelled'=>0];
@@ -52,7 +54,7 @@ class DashboardController
         $tasks = ['待安排配送'=>(clone $pending)->whereNull('dispatched_at')->count(),'配送中待完成'=>(clone $pending)->whereNotNull('dispatched_at')->count(),
             '待确认对账'=>DB::table('orders')->where('status','delivered')->whereNull('statement_id')->count()];
         $ranking = DB::table('orders as o')->join('order_lines as l','l.order_id','=','o.id')->where('o.status','!=','cancelled')
-            ->whereBetween('o.delivery_date',[$today->copy()->subDays(29)->toDateString(),$today->toDateString()])
+            ->whereNull('o.source_order_id')->whereBetween('o.delivery_date',[$today->copy()->subDays(29)->toDateString(),$today->toDateString()])
             ->where('l.requested','>',0)->groupBy('l.product_id','l.name','l.measure')->selectRaw('l.name,l.measure,COUNT(*) as frequency,SUM(l.requested) as quantity')
             ->orderByDesc('quantity')->orderByDesc('frequency')->orderBy('l.name')->limit(5)->get();
         return view('portal',compact('trend','progress','prev','core','tasks','ranking','orders','days','missing','keyword')+['page'=>'dashboard']);

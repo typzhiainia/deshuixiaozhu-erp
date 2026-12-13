@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\OperationLog;
 use App\Services\OrderRecords;
 use App\Services\Quantity;
 use App\Services\Schedule;
@@ -45,9 +46,10 @@ class OrderController
             if ($products->contains(fn($product) => $product->price_cents === null && !$prices->has($product->id))) {
                 throw ValidationException::withMessages(['items'=>'部分商品暂不可订，请刷新商品目录后重新选择。']);
             }
+            $number='CG'.now()->format('ymd').strtoupper(Str::random(12));
             $id=DB::table('orders')->insertGetId([
                 'unit_id'=>$unit->id,'user_id'=>$user->id,'submit_token'=>$data['token'],
-                'number'=>'CG'.now()->format('ymd').strtoupper(Str::random(12)),
+                'number'=>$number,
                 'delivery_date'=>$day,'cutoff_at'=>Schedule::cutoff($day)->toDateTimeString(),
                 'unit_name'=>$unit->name,'contact'=>$site->contact??$unit->contact,'phone'=>$site->phone??$unit->phone,
                 'address'=>$site->address??$unit->address,'delivery_site_name'=>$site->name??null,
@@ -58,6 +60,9 @@ class OrderController
                 DB::table('order_lines')->insert(['order_id'=>$id,'product_id'=>$p->id,'name'=>$p->name,
                     'price_cents'=>$prices->get($p->id)->price_cents??$p->price_cents,'trace_required'=>$p->trace_required,'spec'=>$p->spec,'measure'=>$p->measure,'requested'=>$items[$p->id]]);
             }
+            OperationLog::record($user->id, '提交订货单', $number, [
+                '送货日期'=>$day, '商品数量（百分之一计量单位）'=>$items,
+            ]);
             return $id;
         },3);
         return redirect('/orders/'.$id)->with('message','订货单已提交。');
@@ -105,20 +110,31 @@ class OrderController
             if ($order->source_order_id) {
                 throw ValidationException::withMessages(['order' => '补送数量由原单的实送差额生成，请联系配送方调整。']);
             }
-            if ($order->source_order_id || $order->dispatched_at) {
+            if ($order->dispatched_at) {
                 throw ValidationException::withMessages(['order' => '订单已进入配送，请联系配送方处理。']);
             }
             Schedule::requireOpen($order->cutoff_at);
+            $changes = ['原版本'=>$order->version, '新版本'=>$order->version + 1];
             if (!$cancel) {
                 $lines=DB::table('order_lines')->where('order_id',$id)->get();
+                if (array_diff(array_keys($items), $lines->pluck('id')->all())) {
+                    throw ValidationException::withMessages(['items'=>'商品与当前订单不符，请刷新后重试。']);
+                }
+                $changes['备注变更'] = $order->note !== ($data['note'] ?? '');
                 $total=$lines->sum(fn($line)=>$items[$line->id]??$line->requested);
                 if (!$total) throw ValidationException::withMessages(['items'=>'请保留至少一种商品，或使用撤单。']);
                 foreach ($lines as $line) {
-                    DB::table('order_lines')->where('id',$line->id)->update(['requested'=>$items[$line->id]??$line->requested]);
+                    $next = $items[$line->id] ?? $line->requested;
+                    if ($next === (int) $line->requested) continue;
+                    $changes['数量（百分之一计量单位）'][] = [
+                        '商品ID'=>$line->product_id, '原数量'=>$line->requested, '新数量'=>$next,
+                    ];
+                    DB::table('order_lines')->where('id',$line->id)->update(['requested'=>$next]);
                 }
             }
             DB::table('orders')->whereId($id)->update(['status'=>$cancel?'cancelled':'submitted','version'=>$order->version+1,
                 'updated_at'=>now(),'note'=>$cancel?$order->note:($data['note']??'')]);
+            OperationLog::record($request->user()->id, $cancel ? '撤销订货单' : '修改订货单', $order->number, $changes);
         },3);
         return redirect('/orders/'.$id)->with('message',$cancel?'订货单已撤销。':'订货数量已更新。');
     }
