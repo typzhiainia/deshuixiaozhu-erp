@@ -96,6 +96,7 @@ class SetupController
             'show_buyer_prices' => 'required|boolean',
             'default_fulfillment' => ['required', Rule::in(array_keys(SystemSettings::FULFILLMENT_METHODS))],
             'default_tax_rate' => 'required|numeric|min:0|max:100|decimal:0,2',
+            'require_stock_for_delivery' => 'sometimes|boolean',
         ]);
 
         $categories = SystemSettings::parseLineOrCommaList($data['categories'], 30, 40);
@@ -116,6 +117,7 @@ class SetupController
             'show_buyer_prices' => (bool) $data['show_buyer_prices'],
             'default_fulfillment' => $data['default_fulfillment'],
             'default_tax_rate_bp' => $taxBp,
+            'require_stock_for_delivery' => $request->boolean('require_stock_for_delivery'),
         ];
 
         DB::transaction(function () use ($payload, $request) {

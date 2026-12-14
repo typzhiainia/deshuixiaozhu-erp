@@ -59,6 +59,12 @@ use App\Services\SystemSettings;
         <label>新商品默认税率（%）
             <input name="default_tax_rate" type="number" min="0" max="100" step="0.01" required value="{{ old('default_tax_rate', Quantity::show($settings['default_tax_rate_bp'])) }}">
         </label>
+        <label>未建账商品交付
+            <select name="require_stock_for_delivery">
+                <option value="0" @selected(!($settings['require_stock_for_delivery'] ?? false))>允许交付，出库成本留待补录（默认）</option>
+                <option value="1" @selected($settings['require_stock_for_delivery'] ?? false)>严格模式：未登记入库的商品禁止登记实送</option>
+            </select>
+        </label>
         <label class="span">商品分类排序（逗号或换行分隔，排在前面的优先展示）
             <textarea name="categories" rows="2" maxlength="1000" required>{{ old('categories', implode('，', $settings['categories'])) }}</textarea>
         </label>

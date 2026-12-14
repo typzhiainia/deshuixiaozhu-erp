@@ -25,6 +25,7 @@ class SystemSettings
             'show_buyer_prices' => true,
             'default_fulfillment' => 'delivery',
             'default_tax_rate_bp' => 1300,
+            'require_stock_for_delivery' => false,
         ],
         'food' => [
             'label' => '生鲜粮油与团餐配送',
@@ -37,6 +38,7 @@ class SystemSettings
             'show_buyer_prices' => false,
             'default_fulfillment' => 'delivery',
             'default_tax_rate_bp' => 900,
+            'require_stock_for_delivery' => false,
         ],
         'hardware' => [
             'label' => '五金建材与工业品',
@@ -49,6 +51,7 @@ class SystemSettings
             'show_buyer_prices' => true,
             'default_fulfillment' => 'express',
             'default_tax_rate_bp' => 1300,
+            'require_stock_for_delivery' => false,
         ],
         'office' => [
             'label' => '办公耗材与劳保用品',
@@ -61,6 +64,7 @@ class SystemSettings
             'show_buyer_prices' => true,
             'default_fulfillment' => 'express',
             'default_tax_rate_bp' => 1300,
+            'require_stock_for_delivery' => false,
         ],
         'daily' => [
             'label' => '日用百货与快消分销',
@@ -73,6 +77,7 @@ class SystemSettings
             'show_buyer_prices' => true,
             'default_fulfillment' => 'delivery',
             'default_tax_rate_bp' => 1300,
+            'require_stock_for_delivery' => false,
         ],
     ];
 
@@ -119,6 +124,9 @@ class SystemSettings
             'default_tax_rate_bp' => isset($stored['default_tax_rate_bp'])
                 ? max(0, min(10000, (int) $stored['default_tax_rate_bp']))
                 : $base['default_tax_rate_bp'],
+            'require_stock_for_delivery' => isset($stored['require_stock_for_delivery'])
+                ? $stored['require_stock_for_delivery'] === '1'
+                : $base['require_stock_for_delivery'],
         ];
 
         return self::$cache = $merged;
@@ -143,6 +151,7 @@ class SystemSettings
             'show_buyer_prices' => $preset['show_buyer_prices'],
             'default_fulfillment' => $preset['default_fulfillment'],
             'default_tax_rate_bp' => $preset['default_tax_rate_bp'],
+            'require_stock_for_delivery' => (bool) ($preset['require_stock_for_delivery'] ?? false),
         ];
     }
 

@@ -54,12 +54,22 @@ class Inventory
     }
 
     // Called inside the delivery transaction while holding the parent order lock.
-    public static function deliver(object $line, int $actual, int $actor, bool $correcting): void
+    // Returns false when the product has no stock ledger at all, so the caller can flag the missing cost.
+    public static function deliver(object $line, int $actual, int $actor, bool $correcting): bool
     {
-        if ($correcting && $line->cost_cents === null) return;
+        if ($correcting && $line->cost_cents === null) return false;
         $product = DB::table('products')->lockForUpdate()->find($line->product_id);
         $last = self::latest($product->id);
-        if (!$last) return;
+        if (!$last) {
+            // 商品尚无库存流水：无法核算出库成本，默认允许交付但需按"未建账"留痕，
+            // 该类行会被经营报表计入 missing_lines；开启严格模式后直接拦截。
+            if (SystemSettings::get('require_stock_for_delivery')) {
+                throw ValidationException::withMessages([
+                    'items' => $product->name.'尚无库存记录，请先登记入库后再登记实送数量。',
+                ]);
+            }
+            return false;
+        }
         if ($line->measure !== $product->measure || $line->spec !== $product->spec) {
             throw ValidationException::withMessages(['items'=>$line->name.'规格或单位与库存不符，请先核对。']);
         }
@@ -73,6 +83,7 @@ class Inventory
             ]);
         }
         DB::table('order_lines')->whereId($line->id)->update(['cost_cents'=>$cost]);
+        return true;
     }
 
     private static function post(object $product, ?object $last, string $kind, int $qty, ?int $value, int $actor, array $extra): int

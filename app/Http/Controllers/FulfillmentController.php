@@ -58,6 +58,9 @@ class FulfillmentController
             if ($order->statement_id || $order->status === 'cancelled' || (int) $order->version !== (int) $data['version']) {
                 throw ValidationException::withMessages(['order' => '订单状态或内容已变更，请刷新页面后重试。']);
             }
+            if (!in_array($order->status, ['submitted', 'delivered'], true)) {
+                throw ValidationException::withMessages(['order' => '订单状态或内容已变更，请刷新页面后重试。']);
+            }
 
             $method = $data['fulfillment_method'] ?? ($order->fulfillment_method ?? 'delivery');
             $carrier = isset($data['carrier']) && trim($data['carrier']) !== '' ? trim($data['carrier']) : null;
@@ -71,11 +74,13 @@ class FulfillmentController
                 'version' => $order->version + 1,
                 'updated_at' => $timestamp,
             ];
-            if (!$order->dispatched_at) {
+            // 只有尚未发货的已提交订单才写入发货时间；已交付订单仅允许更正物流信息。
+            $firstDispatch = !$order->dispatched_at && $order->status === 'submitted';
+            if ($firstDispatch) {
                 $updates['dispatched_at'] = $timestamp;
             }
             DB::table('orders')->whereId($id)->update($updates);
-            OperationLog::record($request->user()->id, $order->dispatched_at ? '更新发货与物流信息' : '开始发货配送', $order->number, [
+            OperationLog::record($request->user()->id, $firstDispatch ? '开始发货配送' : '更新发货与物流信息', $order->number, [
                 '交付方式' => SystemSettings::FULFILLMENT_METHODS[$method] ?? $method,
                 '物流承运商' => $carrier,
                 '运单号' => $tracking,
@@ -98,7 +103,8 @@ class FulfillmentController
             'tracking_number' => 'nullable|string|max:80',
         ]);
         $items = Quantity::fromRequest($request);
-        DB::transaction(function () use ($request, $id, $data, $items) {
+        $uncosted = [];
+        DB::transaction(function () use ($request, $id, $data, $items, &$uncosted) {
             $order = OrderRecords::findFor($request->user(), $id, true);
             $correcting = $order->status === 'delivered';
             if ($correcting) {
@@ -132,8 +138,12 @@ class FulfillmentController
                         $remaining[$line->product_id] = $line->requested - $actual;
                     }
                 }
-                Inventory::deliver($line, $actual, $request->user()->id, $correcting);
-                $changes[] = ['差异处理' => $action, '商品' => $line->name, '订单行' => $line->id, '原实送' => $line->actual, '新实送' => $actual];
+                $costed = Inventory::deliver($line, $actual, $request->user()->id, $correcting);
+                if (!$costed) {
+                    $uncosted[] = $line->name;
+                }
+                $changes[] = ['差异处理' => $action, '商品' => $line->name, '订单行' => $line->id, '原实送' => $line->actual, '新实送' => $actual,
+                    '出库成本' => $costed ? '已核算' : '未建账（待补录）'];
                 DB::table('order_lines')->where('id', $line->id)->update(['actual' => $actual, 'shortage_action' => $action]);
             }
 
@@ -155,10 +165,17 @@ class FulfillmentController
 
             SupplementOrders::sync($order, $lines, $remaining, $request->user()->id);
             DB::table('orders')->whereId($id)->update($orderUpdates);
-            OperationLog::record($request->user()->id, $correcting ? '更正实送数量' : '登记实送数量', $order->number,
-                ['数量（百分之一计量单位）' => $changes, '原因' => $data['reason'] ?? '']);
+            $log = ['数量（百分之一计量单位）' => $changes, '原因' => $data['reason'] ?? ''];
+            if ($uncosted) {
+                $log['未建账出库（成本待补录）'] = array_values(array_unique($uncosted));
+            }
+            OperationLog::record($request->user()->id, $correcting ? '更正实送数量' : '登记实送数量', $order->number, $log);
         }, 3);
-        return redirect('/orders/'.$id)->with('message', '实送数量已保存。');
+        $message = '实送数量已保存。';
+        if ($uncosted) {
+            $message .= ' 注意：'.implode('、', array_unique($uncosted)).' 未建库存账，出库成本待补录。';
+        }
+        return redirect('/orders/'.$id)->with('message', $message);
     }
 
     public function priceLegacyLine(Request $request, int $id, int $line)

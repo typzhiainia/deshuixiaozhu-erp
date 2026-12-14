@@ -52,7 +52,7 @@ $netProfit = $revenue - $cost - $shrinkage;
 @foreach($products as $p)<option value="{{ $p->id }}" data-inactive="{{ $p->active ? '0' : '1' }}" @selected(old('product_id',$selected)==$p->id)>{{ $p->name }} · {{ $p->spec }} / {{ $p->measure }}{{ $p->active ? '' : '（已下架）' }}</option>@endforeach
 </select></label>
 <label>数量<input name="quantity" type="number" step=".01" inputmode="decimal" required min=".01" max="999999.99" value="{{ old('quantity') }}"></label>
-<label>入库单价（元）<input name="unit_cost" type="number" step=".01" inputmode="decimal" min="0" max="999999.99" value="{{ old('unit_cost') }}"></label>
+<label>入库单价（元，不含税）<input name="unit_cost" type="number" step=".01" inputmode="decimal" min="0" max="999999.99" value="{{ old('unit_cost') }}"></label>
 <label>供应商<select name="supplier_id"><option value="">请选择供应商</option>
 @foreach($suppliers as $s)<option value="{{ $s->id }}" @selected(old('supplier_id')==$s->id)>{{ $s->name }}</option>@endforeach
 </select></label>
