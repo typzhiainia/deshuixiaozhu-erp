@@ -10,13 +10,18 @@ class PayablesLedger
     public const PAYMENT_METHODS = ['银行转账', '微信/支付宝', '现金', '承兑/其他'];
 
     public const EXPENSE_CATEGORIES = [
-        '车辆油费与运输',
-        '冷库房租与水电',
-        '分拣配送人工',
+        '物流运输与快递费',
+        '仓库房租与水电',
+        '仓储分拣人工',
         '包装耗材',
-        '市场摊位与杂费',
+        '平台与办公杂费',
         '其他经营费用',
     ];
+
+    public static function expenseCategories(): array
+    {
+        return SystemSettings::get('expense_categories') ?: self::EXPENSE_CATEGORIES;
+    }
 
     public static function monthlyPayables(string $period): array
     {
@@ -82,7 +87,7 @@ class PayablesLedger
         $start = Carbon::createFromFormat('!Y-m', $period);
         $end = $start->copy()->addMonth();
 
-        $byCategory = array_fill_keys(self::EXPENSE_CATEGORIES, 0);
+        $byCategory = array_fill_keys(self::expenseCategories(), 0);
         $total = 0;
         $count = 0;
 

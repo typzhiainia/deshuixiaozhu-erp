@@ -181,7 +181,7 @@ $tabs = [
         <input type="hidden" name="tab" value="expenses">
         <label>月份<input name="period" type="month" value="{{ $period }}" required></label>
         <label>费用分类<select name="category"><option value="">全部分类</option>
-            @foreach(PayablesLedger::EXPENSE_CATEGORIES as $c)<option value="{{ $c }}" @selected($selectedCategory === $c)>{{ $c }}</option>@endforeach
+            @foreach(PayablesLedger::expenseCategories() as $c)<option value="{{ $c }}" @selected($selectedCategory === $c)>{{ $c }}</option>@endforeach
         </select></label>
         <button class="primary">查询</button>
     </form>
@@ -199,7 +199,7 @@ $tabs = [
         <form class="form-grid" method="post" action="/admin/expenses">@csrf
             <input type="hidden" name="token" value="{{ old('token', $token) }}">
             <label>费用分类<select name="category" required>
-                @foreach(PayablesLedger::EXPENSE_CATEGORIES as $c)<option value="{{ $c }}" @selected(old('category') === $c)>{{ $c }}</option>@endforeach
+                @foreach(PayablesLedger::expenseCategories() as $c)<option value="{{ $c }}" @selected(old('category') === $c)>{{ $c }}</option>@endforeach
             </select></label>
             <label>发生日期<input type="date" name="occurred_on" value="{{ old('occurred_on', today()->toDateString()) }}" required></label>
             <label>金额（元）<input type="number" name="amount" min="0.01" max="999999.99" step="0.01" value="{{ old('amount') }}" required></label>

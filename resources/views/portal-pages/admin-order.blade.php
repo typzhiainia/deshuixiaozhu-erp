@@ -1,21 +1,23 @@
 @php
 use App\Services\Billing;
+use App\Services\Pricing;
+use App\Services\SystemSettings;
 @endphp
 <a class="back" href="/admin/deliveries">← 返回配送管理</a>
 <div class="page-head">
-    <div><h1>代客下单</h1><p>为指定采购单位录入急单或电话报单，可下当日及后续送货单。</p></div>
+    <div><h1>代客下单</h1><p>为指定客户单位录入急单或电话报单，自动按客户合同价或等级折扣计价。</p></div>
 </div>
 
 @if($units->isEmpty())
-<section class="panel"><p class="empty">请先在「<a href="/admin/manage#units">基础设置</a>」添加采购单位。</p></section>
+<section class="panel"><p class="empty">请先在「<a href="/admin/manage#units">基础设置</a>」添加客户单位。</p></section>
 @else
 <form class="filter" method="get" action="/admin/orders/new">
-    <label>采购单位<select name="unit_id" onchange="this.form.submit()">
+    <label>客户单位<select name="unit_id" onchange="this.form.submit()">
         @foreach($units as $u)
-            <option value="{{ $u->id }}" @selected((int)$u->id === $selectedUnitId)>{{ $u->name }}</option>
+            <option value="{{ $u->id }}" @selected((int)$u->id === $selectedUnitId)>{{ $u->name }}{{ ((int)($u->discount_bp ?? 10000)) !== 10000 ? '（'.Pricing::formatDiscount((int)$u->discount_bp).'）' : '' }}</option>
         @endforeach
     </select></label>
-    <label>送货日期<input type="date" name="delivery_date" value="{{ $day }}" min="{{ $minDay }}" max="{{ $maxDay }}" required></label>
+    <label>交付日期<input type="date" name="delivery_date" value="{{ $day }}" min="{{ $minDay }}" max="{{ $maxDay }}" required></label>
     <button class="button">刷新报价与收货点</button>
 </form>
 
@@ -24,28 +26,33 @@ use App\Services\Billing;
     <input type="hidden" name="token" value="{{ old('token', $token) }}">
     <input type="hidden" name="unit_id" value="{{ $selectedUnitId }}">
     <div class="form-grid" style="margin-bottom:16px">
-        <label>送货日期<input type="date" name="delivery_date" value="{{ old('delivery_date', $day) }}" min="{{ $minDay }}" max="{{ $maxDay }}" required></label>
+        <label>交付日期<input type="date" name="delivery_date" value="{{ old('delivery_date', $day) }}" min="{{ $minDay }}" max="{{ $maxDay }}" required></label>
+        <label>交付方式<select name="fulfillment_method">
+            @foreach(SystemSettings::FULFILLMENT_METHODS as $mKey => $mLabel)
+                <option value="{{ $mKey }}" @selected(old('fulfillment_method', $defaultFulfillment ?? 'delivery') === $mKey)>{{ $mLabel }}</option>
+            @endforeach
+        </select></label>
         <label>收货点<select name="site_id">
             <option value="">单位默认收货地址</option>
             @foreach($sites as $s)
                 <option value="{{ $s->id }}" @selected(old('site_id') == $s->id)>{{ $s->name }}（{{ $s->contact }}）</option>
             @endforeach
         </select></label>
-        <label class="span">订货备注<input name="note" maxlength="500" value="{{ old('note') }}" placeholder="可选，如：电话急单、整箱发货"></label>
+        <label>订货备注<input name="note" maxlength="500" value="{{ old('note') }}" placeholder="可选，如：电话急单、整箱发货"></label>
     </div>
 
     <div class="table-wrap">
         <table>
             <thead>
-                <tr><th>分类</th><th>商品</th><th>规格</th><th>执行单价</th><th>订购数量</th></tr>
+                <tr><th>分类</th><th>商品 / 编码</th><th>规格</th><th>执行含税价</th><th>订购数量</th></tr>
             </thead>
             <tbody>
             @forelse($products as $p)
                 <tr>
                     <td>{{ $p->category }}</td>
-                    <td><strong>{{ $p->name }}</strong></td>
+                    <td><strong>{{ $p->name }}</strong>@if(!empty($p->sku))<br><small class="muted">{{ $p->sku }}</small>@endif</td>
                     <td>{{ $p->spec }}</td>
-                    <td>{{ Billing::show($p->effective_price_cents) }} / {{ $p->measure }}</td>
+                    <td>{{ Billing::show($p->effective_price_cents) }} / {{ $p->measure }}@if(($p->tax_rate_bp ?? 0) > 0)<br><small class="muted">税率 {{ Pricing::formatTaxRate((int)$p->tax_rate_bp) }}</small>@endif</td>
                     <td>
                         <input class="small-input" type="number" name="items[{{ $p->id }}]" step="0.01" min="0" max="999999.99" inputmode="decimal" value="{{ old('items.'.$p->id) }}" aria-label="{{ $p->name }}订购数量">
                         {{ $p->measure }}

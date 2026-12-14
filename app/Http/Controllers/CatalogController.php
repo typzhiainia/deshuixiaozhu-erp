@@ -3,9 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Services\OrderRecords;
+use App\Services\Pricing;
 use App\Services\ProductOrder;
 use App\Services\Quantity;
 use App\Services\Schedule;
+use App\Services\SystemSettings;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -23,15 +25,33 @@ class CatalogController
         $unit = DB::table('units')->find($user->unit_id);
         abort_unless($unit, 403);
         $collection = $data['view'] ?? 'all';
-        $pricedProductIds = DB::table('contract_prices')
-            ->where('unit_id', $unit->id)
-            ->where('effective_on', '<=', Schedule::firstDay())
-            ->select('product_id');
-        $products = ProductOrder::apply(
-            DB::table('products')->where('active', true)->where(function ($q) use ($pricedProductIds) {
-                $q->whereNotNull('price_cents')->orWhereIn('id', $pricedProductIds);
+        $suggestedDate = Schedule::firstDay();
+
+        $planId = $data['edit_plan'] ?? $data['plan'] ?? null;
+        $editingPlan = isset($data['edit_plan']);
+        $plan = null;
+        if ($planId !== null) {
+            $plan = DB::table('purchase_plans')->where('unit_id', $unit->id)->find($planId);
+            abort_unless($plan && ($editingPlan || $plan->active), 404);
+            $suggestedDate = Schedule::nextDeliveryDate($plan->weekday);
+        }
+
+        $contracts = Pricing::contractsForUnit((int) $unit->id, $suggestedDate);
+        $discountBp = (int) ($unit->discount_bp ?? 10000);
+        $products = ProductOrder::apply(DB::table('products')->where('active', true))
+            ->get(['id', 'sku', 'barcode', 'name', 'category', 'spec', 'measure', 'price_cents', 'tax_rate_bp', 'image'])
+            ->map(function ($product) use ($contracts, $discountBp) {
+                $contractPrice = $contracts->has($product->id) ? (int) $contracts->get($product->id)->price_cents : null;
+                $product->effective_price_cents = Pricing::resolve(
+                    $product->price_cents === null ? null : (int) $product->price_cents,
+                    $contractPrice,
+                    $discountBp
+                );
+                return $product;
             })
-        )->get(['id','name','category','spec','measure','image']);
+            ->filter(fn ($product) => $product->effective_price_cents !== null)
+            ->values();
+
         $favorites = DB::table('product_favorites')->where('user_id', $user->id)->pluck('product_id')->flip();
         $frequencies = DB::table('order_lines as l')->join('orders as o', 'o.id', '=', 'l.order_id')
             ->where('o.unit_id', $unit->id)->where('o.status', '!=', 'cancelled')->where('l.requested', '>', 0)
@@ -41,23 +61,22 @@ class CatalogController
         $quantities = $repeat
             ? DB::table('order_lines')->where('order_id', $repeat->id)->pluck('requested', 'product_id')->map(fn ($value) => Quantity::show($value))
             : collect();
-        $planId = $data['edit_plan'] ?? $data['plan'] ?? null;
-        $editingPlan = isset($data['edit_plan']);
-        $plan = null;
-        $suggestedDate = Schedule::firstDay();
-        if ($planId !== null) {
-            $plan = DB::table('purchase_plans')->where('unit_id', $unit->id)->find($planId);
-            abort_unless($plan && ($editingPlan || $plan->active), 404);
+        if ($plan !== null) {
             $quantities = collect(json_decode($plan->items, true, flags: JSON_THROW_ON_ERROR))->map(fn ($value) => Quantity::show($value));
-            $suggestedDate = Schedule::nextDeliveryDate($plan->weekday);
         }
 
         $sites = DB::table('delivery_sites')->where('unit_id', $unit->id)->where('active', true)->orderBy('name')->get();
         $latestOrder = DB::table('orders')->where('unit_id', $unit->id)
             ->whereIn('status', ['submitted', 'delivered'])
             ->orderByDesc('id')->first();
-        return view('portal', compact('unit', 'products', 'quantities', 'repeat', 'sites', 'favorites',
-            'frequencies', 'collection', 'plan', 'editingPlan', 'suggestedDate', 'latestOrder') + ['page' => 'catalog']);
+        $settings = SystemSettings::all();
+        $showBuyerPrices = (bool) $settings['show_buyer_prices'];
+
+        return view('portal', compact(
+            'unit', 'products', 'quantities', 'repeat', 'sites', 'favorites',
+            'frequencies', 'collection', 'plan', 'editingPlan', 'suggestedDate',
+            'latestOrder', 'settings', 'showBuyerPrices'
+        ) + ['page' => 'catalog']);
     }
 
     public function favorite(Request $request, int $id)

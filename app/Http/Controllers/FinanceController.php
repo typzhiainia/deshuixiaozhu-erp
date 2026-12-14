@@ -146,7 +146,7 @@ class FinanceController
     public function storeExpense(Request $request)
     {
         $data = $request->validate([
-            'category' => ['required', Rule::in(PayablesLedger::EXPENSE_CATEGORIES)],
+            'category' => ['required', Rule::in(PayablesLedger::expenseCategories())],
             'occurred_on' => 'required|date_format:Y-m-d',
             'amount' => 'required|numeric|min:0.01|max:999999.99|decimal:0,2',
             'payee' => 'nullable|string|max:80',

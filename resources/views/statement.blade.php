@@ -2,16 +2,23 @@
 <a class="button export-button no-print" href="/admin/statements/{{ $subject }}/export?period={{ $period }}">导出 Excel</a></div>
 <section class="panel">
     <h2>实送明细</h2>
-    <p class="amount-box">{{ $pending ? '已计价部分' : '应收合计' }}　{{ \App\Services\Billing::show($amount) }}</p>
+    <p class="amount-box">
+        {{ $pending ? '已计价含税部分' : '应收含税合计' }}　{{ \App\Services\Billing::show($amount) }}
+        @if(($taxAmount ?? 0) > 0)
+            <small class="muted">（不含税 {{ \App\Services\Billing::show($netAmount) }} · 税额 {{ \App\Services\Billing::show($taxAmount) }}）</small>
+        @endif
+    </p>
     <div class="table-wrap"><table>
-        <thead><tr><th>送货日期</th><th>下单单位</th><th>收货点</th><th>订单号</th><th>商品</th><th>实送量</th><th>单价</th><th>金额</th></tr></thead>
+        <thead><tr><th>交付日期</th><th>下单单位</th><th>收货点</th><th>订单号</th><th>商品</th><th>实送量</th><th>含税单价</th><th>税率</th><th>含税金额</th></tr></thead>
         <tbody>
         @forelse($rows as $row)
             <tr><td>{{ $row['day'] }}</td><td>{{ $row['unit'] }}</td><td>{{ $row['site'] ?: '单位默认地址' }}</td>
-                <td>{{ $row['number'] }}</td><td>{{ $row['name'] }} · {{ $row['spec'] }}</td>
+                <td>{{ $row['number'] }}</td><td>{{ !empty($row['sku']) ? $row['sku'].' · ' : '' }}{{ $row['name'] }} · {{ $row['spec'] }}</td>
                 <td>{{ $row['quantity']===null ? '—' : \App\Services\Quantity::show($row['quantity']) }} {{ $row['measure'] }}</td>
-                <td>{{ \App\Services\Billing::show($row['price']) }}</td><td>{{ \App\Services\Billing::show($row['amount']) }}</td></tr>
-        @empty<tr><td colspan="8">本期暂无已完成订单。</td></tr>@endforelse
+                <td>{{ \App\Services\Billing::show($row['price']) }}</td>
+                <td>{{ \App\Services\Pricing::formatTaxRate((int) ($row['tax_rate_bp'] ?? 0)) }}</td>
+                <td>{{ \App\Services\Billing::show($row['amount']) }}</td></tr>
+        @empty<tr><td colspan="9">本期暂无已完成订单。</td></tr>@endforelse
         </tbody>
     </table></div>
 </section>

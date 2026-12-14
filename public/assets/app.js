@@ -49,6 +49,15 @@ if (catalog) {
     let collection = catalog.dataset.collectionCurrent;
     let category = '';
 
+    const basketTotal = catalog.querySelector('[data-basket-total]');
+    const totalAmountEl = catalog.querySelector('[data-total-amount]');
+
+    function formatYen(cents) {
+        const whole = Math.floor(cents / 100).toLocaleString('en-US');
+        const frac = String(cents % 100).padStart(2, '0');
+        return '¥' + whole + '.' + frac;
+    }
+
     function updateList() {
         const selected = inputs.filter(input => Number(input.value) > 0);
         for (const count of catalog.querySelectorAll('[data-count]')) {
@@ -59,8 +68,10 @@ if (catalog) {
         picked.replaceChildren();
         if (!selected.length) {
             picked.textContent = '请在商品目录填写订购数量。';
+            if (basketTotal) basketTotal.hidden = true;
             return;
         }
+        let sumCents = 0;
         for (const input of selected) {
             const entry = document.createElement('div');
             entry.className = 'picked-row';
@@ -74,6 +85,10 @@ if (catalog) {
             const qty = document.createElement('strong');
             name.textContent = input.dataset.item;
             qty.textContent = input.value + ' ' + input.dataset.measure;
+            if (input.dataset.priceCents !== undefined && input.dataset.priceCents !== '') {
+                const hundredths = Math.round(Number(input.value) * 100);
+                sumCents += Math.floor((Number(input.dataset.priceCents) * hundredths + 50) / 100);
+            }
             const adjust = document.createElement('div');
             adjust.className = 'picked-adjust';
             for (const [value, label] of [[-1, '减少'], [1, '增加']]) {
@@ -88,6 +103,10 @@ if (catalog) {
             }
             entry.append(name, adjust);
             picked.append(entry);
+        }
+        if (basketTotal && totalAmountEl) {
+            totalAmountEl.textContent = formatYen(sumCents);
+            basketTotal.hidden = false;
         }
     }
 
@@ -172,6 +191,21 @@ if (catalog) {
     search.addEventListener('input', filterCards);
     search.addEventListener('submit', event => {
         event.preventDefault();
+        const searchInput = search.querySelector('[data-search]');
+        const code = searchInput.value.trim();
+        if (code !== '') {
+            const exact = cards.find(c =>
+                (c.dataset.productBarcode && c.dataset.productBarcode.toLowerCase() === code.toLowerCase())
+                || (c.dataset.productSku && c.dataset.productSku.toLowerCase() === code.toLowerCase())
+            );
+            if (exact) {
+                const qtyInput = exact.querySelector('[data-item]');
+                changeQuantity(qtyInput, 1);
+                searchInput.select();
+                filterCards();
+                return;
+            }
+        }
         filterCards();
     });
     for (const button of categories) {
@@ -614,7 +648,10 @@ if (productModal) {
         }
         productModal.querySelector('[data-modal-measure]').textContent = measure || '—';
         productModal.querySelector('[data-modal-category]').textContent = card.dataset.productCategory || '—';
-        productModal.querySelector('[data-modal-frequency]').textContent = (Number(card.dataset.frequency) || 0) + ' 次';
+        const skuEl = productModal.querySelector('[data-modal-sku]');
+        if (skuEl) skuEl.textContent = card.dataset.productSku || '—';
+        const freqEl = productModal.querySelector('[data-modal-frequency]');
+        if (freqEl) freqEl.textContent = (Number(card.dataset.frequency) || 0) + ' 次';
         modalInput.value = input.value || '0';
         modalInput.dataset.measure = measure;
         syncModalQuantity();

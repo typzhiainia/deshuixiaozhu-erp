@@ -37,37 +37,88 @@ Artisan::command('procurement:password {username}', function () {
     return 0;
 })->purpose('重置指定账号的登录密码');
 
-Artisan::command('procurement:demo',function () {
+Artisan::command('procurement:demo {--preset= : 行业预设（general/food/hardware/office/daily）}',function () {
     if (!app()->environment('local') || config('database.default')!=='sqlite' || User::exists()) {
         $this->error('演示数据仅可导入本地空 SQLite 数据库。');
         return 1;
     }
+    $requestedPreset = $this->option('preset');
+    $presetKey = $requestedPreset ?: 'food';
+    if (!isset(\App\Services\SystemSettings::PRESETS[$presetKey])) {
+        $this->error('未知行业预设：'.$presetKey.'（可选：'.implode(', ', array_keys(\App\Services\SystemSettings::PRESETS)).'）');
+        return 1;
+    }
     $password = bin2hex(random_bytes(12));
-    Illuminate\Support\Facades\DB::transaction(function () use ($password) {
-        $db=Illuminate\Support\Facades\DB::class;
+    Illuminate\Support\Facades\DB::transaction(function () use ($password, $requestedPreset, $presetKey) {
+        $db = Illuminate\Support\Facades\DB::class;
+        \App\Services\SystemSettings::applyPreset($presetKey);
+        $taxBp = (int) \App\Services\SystemSettings::get('default_tax_rate_bp');
         User::create(['username'=>'demo-admin','name'=>'演示管理员','role'=>'admin','password'=>$password]);
-        foreach (['a'=>'鑫旺社区超市','b'=>'老街川菜馆'] as $key=>$name) {
-            $id=$db::table('units')->insertGetId(['name'=>$name,'contact'=>'值班采购员','phone'=>'000-00000000',
-                'address'=>$name.'收货区','created_at'=>now(),'updated_at'=>now()]);
+        $demoUnits = match ($presetKey) {
+            'hardware' => ['a' => '宏远建筑工程部', 'b' => '恒通机电维保站'],
+            'office' => ['a' => '科创园行政采购部', 'b' => '汇智物业服务中心'],
+            'daily' => ['a' => '悦邻生活便利店', 'b' => '星海连锁酒店客房部'],
+            'general' => ['a' => '鑫旺优选零售店', 'b' => '捷达综合服务部'],
+            default => ['a' => '鑫旺社区超市', 'b' => '老街川菜馆'],
+        };
+        foreach ($demoUnits as $key => $name) {
+            $id = $db::table('units')->insertGetId([
+                'name' => $name, 'contact' => '值班采购员', 'phone' => '000-00000000',
+                'address' => $name.'收货区', 'discount_bp' => 10000, 'created_at' => now(), 'updated_at' => now(),
+            ]);
             User::create(['username'=>'demo-'.$key,'name'=>$name,'role'=>'buyer','unit_id'=>$id,'password'=>$password]);
         }
-        foreach ([
-            ['东北珍珠米','大米','25kg 真空包装','斤',450],['稻花香米','大米','10kg 编织袋','斤',680],
-            ['泰国香米','大米','5kg 真空袋','斤',590],['特精小麦粉','面粉','25kg 袋装','斤',320],
-            ['中筋雪花粉','面粉','25kg 袋装','斤',348],['玉米面','杂粮','20kg 袋装','斤',300],
-            ['小米','杂粮','10kg 袋装','斤',650],['绿豆','杂粮','20kg 袋装','斤',780],
-            ['干粉丝','干货','500g 袋装','袋',880],['一级大豆油','食用油','5L 桶装','升',890],
-            ['菜籽油','食用油','5L 桶装','升',750],['压榨花生油','食用油','5L 桶装','升',1580],
-            ['加碘精制盐','调味品','500g 袋装','袋',150],['特级酱油','调味品','500ml 瓶装','瓶',800],
-            ['陈醋','调味品','500ml 瓶装','瓶',700],['十三香','调味品','45g 盒装','盒',560],
-            ['土豆','蔬菜','散装','斤',280],['番茄','蔬菜','散装','斤',450],
-            ['胡萝卜','蔬菜','散装','斤',320],['大白菜','蔬菜','散装','斤',180],
-            ['洋葱','蔬菜','散装','斤',250],['青椒','蔬菜','散装','斤',480],
-            ['茄子','蔬菜','散装','斤',380],['口蘑','蔬菜','散装','斤',980],
-            ['鸡蛋','蛋类','30 枚/盘','斤',1280],
-        ] as [$name,$category,$spec,$measure,$price]) {
-            $db::table('products')->insert(['name'=>$name,'category'=>$category,'spec'=>$spec,'measure'=>$measure,
-                'price_cents'=>$price,'image'=>null,'active'=>true,'created_at'=>now(),'updated_at'=>now()]);
+
+        $catalogs = [
+            'food' => [
+                ['东北珍珠米','大米','25kg 真空包装','斤',450],['稻花香米','大米','10kg 编织袋','斤',680],
+                ['泰国香米','大米','5kg 真空袋','斤',590],['特精小麦粉','面粉','25kg 袋装','斤',320],
+                ['中筋雪花粉','面粉','25kg 袋装','斤',348],['玉米面','杂粮','20kg 袋装','斤',300],
+                ['小米','杂粮','10kg 袋装','斤',650],['绿豆','杂粮','20kg 袋装','斤',780],
+                ['干粉丝','干货','500g 袋装','袋',880],['一级大豆油','食用油','5L 桶装','升',890],
+                ['菜籽油','食用油','5L 桶装','升',750],['压榨花生油','食用油','5L 桶装','升',1580],
+                ['加碘精制盐','调味品','500g 袋装','袋',150],['特级酱油','调味品','500ml 瓶装','瓶',800],
+                ['陈醋','调味品','500ml 瓶装','瓶',700],['十三香','调味品','45g 盒装','盒',560],
+                ['土豆','蔬菜','散装','斤',280],['番茄','蔬菜','散装','斤',450],
+                ['胡萝卜','蔬菜','散装','斤',320],['大白菜','蔬菜','散装','斤',180],
+                ['洋葱','蔬菜','散装','斤',250],['青椒','蔬菜','散装','斤',480],
+                ['茄子','蔬菜','散装','斤',380],['口蘑','蔬菜','散装','斤',980],
+                ['鸡蛋','蛋类','30 枚/盘','斤',1280],
+            ],
+            'hardware' => [
+                ['304不锈钢外六角螺栓','紧固件','M8×30 200套/盒','盒',4800],['高强度膨胀螺栓','紧固件','M10×100 50套/盒','盒',3600],
+                ['PPR冷热水管','管材阀门','DN25×4m','根',1850],['黄铜球阀','管材阀门','DN20 6分内丝','个',2200],
+                ['国标阻燃铜芯线','电工线缆','BV 2.5mm² 100m/卷','卷',21800],['防水工业插座箱','电工线缆','16A 三孔 IP65','套',6500],
+                ['锂电无刷冲击钻','手动与电动工具','20V 双电套装','套',39800],['铬钒钢活动扳手','手动与电动工具','10寸 250mm','把',2800],
+                ['中性硅酮结构胶','涂料辅材','300ml×24支/箱','箱',26400],['ABS安全帽','劳保安防','国标防砸透气型','顶',2500],
+            ],
+            'office' => [
+                ['高白A4复印纸','办公用纸','70g 500张×8包/箱','箱',15800],['加厚牛皮档案盒','文具本册','A4 55mm背宽','个',450],
+                ['按动中性签字笔','文具本册','0.5mm 黑色 12支/盒','盒',1680],['激光打印机硒鼓','打印耗材','标准容量 2600页','支',12800],
+                ['丁腈一次性防护手套','劳保防护','L码 无粉 100只/盒','盒',2650],['大盘卷装擦手纸','清洁消杀','3层原生木浆 12卷/箱','箱',7800],
+            ],
+            'daily' => [
+                ['原生木浆抽纸','纸品湿巾','3层120抽×24包/箱','箱',4680],['杀菌卫生湿巾','纸品湿巾','80片带盖×12包/箱','箱',5400],
+                ['浓缩酵素洗衣液','衣物清洁','3kg×4桶/箱','箱',8800],['抑菌洗手液','个人护理','500ml×12瓶/箱','箱',7200],
+                ['加厚平口垃圾袋','家居百货','50×60cm 100只/扎','扎',1350],['加厚一次性纸杯','一次性用品','250ml 1000只/箱','箱',6800],
+            ],
+            'general' => [
+                ['标准周转物流箱','主营商品','600×400×320mm 加厚PP','个',4500],['工业级缠绕拉伸膜','包装辅料','50cm×15kg 机用透明','卷',12800],
+                ['高粘封箱胶带','包装辅料','48mm×100y 72卷/箱','箱',16500],['热敏电子面单纸','办公耗材','100×150mm 500张/叠','叠',1850],
+                ['静音平板手推车','工具设备','承重300kg 折叠扶手','台',19800],['防割耐磨劳保手套','标准配件','浸胶加厚 12双/打','打',2400],
+            ],
+        ];
+        $items = $catalogs[$presetKey];
+        foreach ($items as $idx => [$name, $category, $spec, $measure, $price]) {
+            $sku = sprintf('%s-%04d', strtoupper(substr($presetKey, 0, 3)), $idx + 1);
+            $barcode = sprintf('690%010d', ($idx + 1));
+            $db::table('products')->insert([
+                'sku' => $sku, 'barcode' => $barcode,
+                'name' => $name, 'category' => $category, 'spec' => $spec, 'measure' => $measure,
+                'price_cents' => $price, 'tax_rate_bp' => $requestedPreset ? $taxBp : 0,
+                'expiry_required' => $presetKey === 'food' && $requestedPreset,
+                'image' => null, 'active' => true, 'created_at' => now(), 'updated_at' => now(),
+            ]);
         }
     });
     $this->info("demo-admin、demo-a、demo-b 的本次演示密码：".$password);

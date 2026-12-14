@@ -118,7 +118,7 @@ $supplierTabs = [
         <thead><tr><th>批次号</th><th>商品</th><th>配送单位</th><th>送货日期</th><th>数量</th><th>有效期至</th><th>订单号</th><th>凭证</th></tr></thead>
         <tbody>@forelse($batches as $batch)
             <tr><td>{{ $batch->lot }}</td><td>{{ $batch->name }}</td><td>{{ $batch->unit_name }}</td><td>{{ $batch->delivery_date }}</td>
-                <td>{{ \App\Services\Quantity::show($batch->quantity) }} {{ $batch->measure }}</td><td>{{ $batch->expires_on }}</td>
+                <td>{{ \App\Services\Quantity::show($batch->quantity) }} {{ $batch->measure }}</td><td>{{ $batch->expires_on ?: '长期 / 不限' }}</td>
                 <td><a href="/orders/{{ $batch->order_id }}">{{ $batch->number }}</a></td>
                 <td>@if($batch->document_path)<a href="/admin/supplier/batches/{{ $batch->id }}/document">下载</a>@else—@endif</td></tr>
         @empty<tr><td colspan="8">没有匹配的配送批次。</td></tr>@endforelse</tbody>

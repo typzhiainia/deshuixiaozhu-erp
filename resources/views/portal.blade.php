@@ -66,7 +66,7 @@ $isActive=function(string $path,array $options)use($page,$admin){
 };
 @endphp
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ $titles[$page] }} · {{ config('app.name') }}</title><link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/app.css?v=26"><script src="/assets/app.js?v=13" defer></script></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ $titles[$page] }} · {{ config('app.name') }}</title><link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/app.css?v=26"><script src="/assets/app.js?v=14" defer></script></head>
 <body class="{{ $page==='login'?'login-page':($admin?'admin-page':'buyer-page') }}{{ $page==='catalog'?' catalog-page':'' }}">
 @if($page==='login')
 @include('portal-pages.login')
@@ -108,8 +108,13 @@ $isActive=function(string $path,array $options)use($page,$admin){
 @endforeach
 </nav>
 <footer class="sidebar-foot">
+@if($workspace['cutoffEnabled'])
 <p class="foot-title">每日截单 {{ $workspace['cutoff'] }}</p>
-<p>送货日前一天 {{ $workspace['cutoff'] }} 截止下单</p>
+<p>交付日前一天 {{ $workspace['cutoff'] }} 截止下单</p>
+@else
+<p class="foot-title">随时在线订货</p>
+<p>支持当日及预约交付 · 对公月结</p>
+@endif
 </footer>
 </aside>
 <header class="workspace-header">
@@ -119,11 +124,11 @@ $isActive=function(string $path,array $options)use($page,$admin){
 <span class="title-sub">{{ trim(($workspace['unit'] ?? '').' '.$roleLabel) }}</span>
 </div>
 @if($role==='admin')
-<form class="workspace-search" action="/admin/dashboard#recent" role="search"><span class="search-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></span><input type="search" name="q" placeholder="搜索订单号、采购单位" aria-label="搜索订单号或采购单位" value="{{ $page==='dashboard' ? request('q') : '' }}"><button class="primary">搜索</button></form>
+<form class="workspace-search" action="/admin/dashboard#recent" role="search"><span class="search-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></span><input type="search" name="q" placeholder="搜索订单号、客户单位" aria-label="搜索订单号或客户单位" value="{{ $page==='dashboard' ? request('q') : '' }}"><button class="primary">搜索</button></form>
 @elseif($page==='catalog')
 <form class="workspace-search" role="search" data-catalog-search>
     <span class="search-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></span>
-    <input type="search" placeholder="搜索商品名称或分类" aria-label="搜索商品名称或分类" data-search>
+    <input type="search" placeholder="搜索名称、分类、SKU 或扫条形码" aria-label="搜索商品名称、分类、编码或条码" data-search>
     <button class="primary">搜索</button>
 </form>
 @endif
@@ -137,7 +142,7 @@ $isActive=function(string $path,array $options)use($page,$admin){
 @else
 <p class="pop-empty">暂无待办。</p>
 @endif
-<p class="pop-note">每日 {{ $workspace['cutoff'] }} 截单，送货日前一天当天截止下单。</p>
+<p class="pop-note">{{ $workspace['cutoffEnabled'] ? '每日 '.$workspace['cutoff'].' 截单，交付日前一天截止下单。' : '全天开放订货，提交后由供货方安排发货或配送。' }}</p>
 </div>
 </details>
 <details class="tool-pop" data-tool="help">

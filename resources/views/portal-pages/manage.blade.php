@@ -1,18 +1,77 @@
 @php
 use App\Services\Billing;
+use App\Services\Pricing;
+use App\Services\Quantity;
+use App\Services\SystemSettings;
 @endphp
 <div class="page-head">
-    <div><h1>基础设置</h1><p>管理采购单位、订货账号和商品。</p></div>
+    <div><h1>基础设置</h1><p>管理系统行业模板、订货规则、客户单位、岗位账号与商品档案。</p></div>
 </div>
 
 <div class="settings-shortcuts">
-    <a href="#units"><span class="stat-icon" style="background:#e4f6ec;color:#0c8a44"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V8.5L12 4l7 4.5V21"/><path d="M9.5 21v-4.5h5V21"/></svg></span><span>采购单位</span><strong>{{ $units->count() }} 家</strong></a>
-    <a href="#products"><span class="stat-icon" style="background:#fff3dd;color:#e8960a"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 8.5 12 3l7.5 5.5V20a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z"/><path d="M9 12h6"/></svg></span><span>商品管理</span><strong>{{ $products->total() }} 种{{ $query || $selectedCategory || $stock ? '符合筛选' : '' }}</strong></a>
+    <a href="#settings"><span class="stat-icon" style="background:#e8f1ff;color:#1d64c8"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2.8M12 18.7v2.8M2.5 12h2.8M18.7 12h2.8M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></span><span>行业与规则</span><strong>{{ $presets[$settings['industry_preset']]['label'] ?? '通用商贸批发' }}</strong></a>
+    <a href="#units"><span class="stat-icon" style="background:#e4f6ec;color:#0c8a44"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V8.5L12 4l7 4.5V21"/><path d="M9.5 21v-4.5h5V21"/></svg></span><span>客户单位</span><strong>{{ $units->count() }} 家</strong></a>
+    <a href="#products"><span class="stat-icon" style="background:#fff3dd;color:#e8960a"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 8.5 12 3l7.5 5.5V20a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z"/><path d="M9 12h6"/></svg></span><span>商品档案</span><strong>{{ $products->total() }} 种{{ $query || $selectedCategory || $stock ? '符合筛选' : '' }}</strong></a>
 </div>
+
+<datalist id="preset-categories">
+    @foreach($categories as $category)<option value="{{ $category }}"></option>@endforeach
+</datalist>
+
+<section class="panel settings-panel" id="settings">
+    <header class="settings-panel-head">
+        <h2>行业配置与订货规则</h2>
+    </header>
+    <form method="post" action="/admin/settings/preset" class="filter" style="margin-bottom:14px" data-confirm="应用行业模板将重置订货端标题、默认分类、费用科目与订货开关（不会删除已有商品与订单），是否继续？">@csrf
+        <label>一键套用行业预设模板
+            <select name="preset">
+                @foreach($presets as $key => $meta)
+                    <option value="{{ $key }}" @selected($settings['industry_preset'] === $key)>{{ $meta['label'] }}</option>
+                @endforeach
+            </select>
+        </label>
+        <button class="button">套用行业模板</button>
+    </form>
+
+    <form method="post" action="/admin/settings" class="form-grid">@csrf
+        <label>订货端主标题<input name="catalog_title" maxlength="80" required value="{{ old('catalog_title', $settings['catalog_title']) }}"></label>
+        <label>订货端副标题<input name="catalog_subtitle" maxlength="140" required value="{{ old('catalog_subtitle', $settings['catalog_subtitle']) }}"></label>
+        <label class="span">横幅特色标签（逗号分隔，最多 6 个）<input name="catalog_tags" maxlength="200" required value="{{ old('catalog_tags', implode('，', $settings['catalog_tags'])) }}"></label>
+        <label>采购端价格显示
+            <select name="show_buyer_prices">
+                <option value="1" @selected($settings['show_buyer_prices'])>显示客户执行单价与预估金额（通用批发推荐）</option>
+                <option value="0" @selected(!$settings['show_buyer_prices'])>隐藏价格，仅按数量订货（食堂/团餐推荐）</option>
+            </select>
+        </label>
+        <label>每日截单限制（截单时间 {{ config('procurement.cutoff') }}）
+            <select name="cutoff_enabled">
+                <option value="0" @selected(!$settings['cutoff_enabled'])>不限截单，允许随时下当日及后续订单</option>
+                <option value="1" @selected($settings['cutoff_enabled'])>启用前一日定时截单（生鲜/次日配推荐）</option>
+            </select>
+        </label>
+        <label>默认交付方式
+            <select name="default_fulfillment">
+                @foreach(SystemSettings::FULFILLMENT_METHODS as $mKey => $mLabel)
+                    <option value="{{ $mKey }}" @selected($settings['default_fulfillment'] === $mKey)>{{ $mLabel }}</option>
+                @endforeach
+            </select>
+        </label>
+        <label>新商品默认税率（%）
+            <input name="default_tax_rate" type="number" min="0" max="100" step="0.01" required value="{{ old('default_tax_rate', Quantity::show($settings['default_tax_rate_bp'])) }}">
+        </label>
+        <label class="span">商品分类排序（逗号或换行分隔，排在前面的优先展示）
+            <textarea name="categories" rows="2" maxlength="1000" required>{{ old('categories', implode('，', $settings['categories'])) }}</textarea>
+        </label>
+        <label class="span">日常经营费用科目（逗号或换行分隔）
+            <textarea name="expense_categories" rows="2" maxlength="1000" required>{{ old('expense_categories', implode('，', $settings['expense_categories'])) }}</textarea>
+        </label>
+        <div class="end"><button class="primary">保存系统配置</button></div>
+    </form>
+</section>
 
 <section class="panel settings-panel" id="units">
     <header class="settings-panel-head">
-        <h2>单位与订货账号</h2>
+        <h2>客户单位与订货账号</h2>
         <a class="primary button" href="#new-unit" data-open-details="new-unit">新增单位</a>
     </header>
     <details id="new-unit" class="settings-create">
@@ -22,10 +81,11 @@ use App\Services\Billing;
     @forelse($units as $u)
         @php
             $buyer = $buyers[$u->id] ?? null;
+            $discountBp = (int) ($u->discount_bp ?? 10000);
         @endphp
         <details class="settings-entry">
             <summary>
-                <span><strong>{{ $u->name }}</strong><small>{{ $buyer?->username ?? '未开户' }}</small></span>
+                <span><strong>{{ $u->name }}</strong><small>{{ $buyer?->username ?? '未开户' }} · {{ Pricing::formatDiscount($discountBp) }}</small></span>
                 <span class="tag {{ $buyer?->active ? 'delivered' : 'submitted' }}">{{ !$buyer ? '未开户' : ($buyer->active ? '已启用' : '已停用') }}</span>
                 <span class="settings-edit">编辑</span>
             </summary>
@@ -60,7 +120,7 @@ use App\Services\Billing;
         </div>
     </header>
     <form class="filter settings-filter" method="get" action="/admin/manage#products">
-        <label>商品名称<input type="search" name="q" value="{{ $query }}" maxlength="80" placeholder="输入商品名称"></label>
+        <label>名称 / SKU / 条码<input type="search" name="q" value="{{ $query }}" maxlength="80" placeholder="搜索名称、编码或扫码"></label>
         <label id="categories">分类<select name="category">
             <option value="">全部分类</option>
             @foreach($categories as $category)<option @selected($category===$selectedCategory)>{{ $category }}</option>@endforeach
@@ -84,7 +144,7 @@ use App\Services\Billing;
                 <input type="file" name="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" required>
             </label>
             <div class="span">
-                <p class="muted" style="margin:0 0 10px">支持直接导出当前商品表修改单价或状态后重新导入。填写「商品ID」时按 ID 更新；未填 ID 时按「商品名称 + 规格 + 计量单位」匹配更新或自动新增。<a href="/admin/products/export?template=1">下载导入模板 (.xlsx)</a></p>
+                <p class="muted" style="margin:0 0 10px">支持直接导出当前商品表修改单价、SKU、条形码、税率或状态后重新导入。优先按「商品ID」或「商品编码(SKU)」匹配，未填时按「商品名称 + 规格 + 计量单位」匹配更新或自动新增。<a href="/admin/products/export?template=1">下载导入模板 (.xlsx)</a></p>
                 <button class="primary">开始导入</button>
             </div>
         </form>
@@ -102,7 +162,7 @@ use App\Services\Billing;
         @endphp
         <details class="settings-entry">
             <summary>
-                <span><strong>{{ $p->name }}</strong><small>{{ $p->category }} · {{ $p->spec }} · {{ Billing::show($p->price_cents) }}</small></span>
+                <span><strong>{{ $p->name }}</strong><small>{{ $p->sku ? $p->sku.' · ' : '' }}{{ $p->category }} · {{ $p->spec }} · {{ Billing::show($p->price_cents) }}{{ ($p->tax_rate_bp ?? 0) > 0 ? ' (税率 '.Pricing::formatTaxRate((int)$p->tax_rate_bp).')' : '' }}</small></span>
                 <span class="tag {{ $availability==='可订' ? 'delivered' : ($availability==='已下架' ? 'cancelled' : 'submitted') }}">{{ $availability }}</span>
                 <span class="settings-edit">编辑</span>
             </summary>

@@ -61,6 +61,8 @@ Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
     Route::get('/summary',[ProcurementReportController::class,'summary']);
     Route::get('/export',[ProcurementReportController::class,'export']);
     Route::get('/manage',[SetupController::class,'manage']);
+    Route::post('/settings',[SetupController::class,'saveSettings']);
+    Route::post('/settings/preset',[SetupController::class,'applyPreset']);
     Route::post('/units',[SetupController::class,'unit']);
     Route::post('/products',[SetupController::class,'product']);
     Route::get('/products/export',[SetupController::class,'exportProducts']);

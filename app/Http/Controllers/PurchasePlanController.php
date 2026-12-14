@@ -30,16 +30,15 @@ class PurchasePlanController
             'weekday' => 'nullable|integer|between:1,7',
         ]);
         $items = array_filter(Quantity::fromRequest($request));
-        $unitId = $request->user()->unit_id;
-        $pricedProductIds = DB::table('contract_prices')
-            ->where('unit_id', $unitId)
-            ->where('effective_on', '<=', Schedule::firstDay())
-            ->select('product_id');
-        $available = DB::table('products')->where('active', true)
-            ->where(function ($q) use ($pricedProductIds) {
-                $q->whereNotNull('price_cents')->orWhereIn('id', $pricedProductIds);
-            })
-            ->whereIn('id', array_keys($items))->count();
+        $unitId = (int) $request->user()->unit_id;
+        $unit = DB::table('units')->find($unitId);
+        $discountBp = (int) ($unit->discount_bp ?? 10000);
+        $contracts = \App\Services\Pricing::contractsForUnit($unitId, Schedule::firstDay(), array_keys($items));
+        $products = DB::table('products')->where('active', true)->whereIn('id', array_keys($items))->get(['id', 'price_cents']);
+        $available = $products->filter(function ($p) use ($contracts, $discountBp) {
+            $contractPrice = $contracts->has($p->id) ? (int) $contracts->get($p->id)->price_cents : null;
+            return \App\Services\Pricing::resolve($p->price_cents === null ? null : (int) $p->price_cents, $contractPrice, $discountBp) !== null;
+        })->count();
         if (!$items || $available !== count($items)) {
             throw ValidationException::withMessages(['items' => '请为计划选择至少一种当前可订的商品。']);
         }

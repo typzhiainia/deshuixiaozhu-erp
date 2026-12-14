@@ -21,9 +21,10 @@ use App\Services\OrderRecords;
 </div>
 <form class="filter" method="get" action="/admin/deliveries">
     @if($selectedStatus)<input type="hidden" name="status" value="{{ $selectedStatus }}">@endif
-    <label>送货日期<input name="day" type="date" value="{{ $day }}"></label>
-    <label>采购单位<select name="unit_id"><option value="">全部</option>@foreach($units as $id=>$name)<option value="{{ $id }}" @selected(request('unit_id')==$id)>{{ $name }}</option>@endforeach</select></label>
+    <label>交付日期<input name="day" type="date" value="{{ $day }}"></label>
+    <label>客户单位<select name="unit_id"><option value="">全部</option>@foreach($units as $id=>$name)<option value="{{ $id }}" @selected(request('unit_id')==$id)>{{ $name }}</option>@endforeach</select></label>
     <label>收货点<select name="site"><option value="">全部</option>@foreach($sites as $site)<option @selected(request('site')===$site)>{{ $site }}</option>@endforeach</select></label>
+    <label>交付方式<select name="fulfillment"><option value="">全部</option>@foreach(\App\Services\SystemSettings::FULFILLMENT_METHODS as $mKey => $mLabel)<option value="{{ $mKey }}" @selected(request('fulfillment')===$mKey)>{{ $mLabel }}</option>@endforeach</select></label>
     <label>订单类型<select name="supplements"><option value="">全部</option><option value="1" @selected(request('supplements')==='1')>补送单</option></select></label>
     <label>对账状态<select name="settlement"><option value="">全部</option><option value="pending" @selected(request('settlement')==='pending')>已配送待确认对账</option></select></label>
     <button class="primary">查询</button><a href="/admin/deliveries">清除筛选</a>
@@ -35,7 +36,7 @@ use App\Services\OrderRecords;
 @php
     $hasTabs = $page!=='summary';
     $listPath = $page==='deliveries'?'/admin/deliveries':'/orders';
-    $dateFilter = $page==='deliveries' ? request()->only(['day','unit_id','site','settlement','supplements']) : [];
+    $dateFilter = $page==='deliveries' ? request()->only(['day','unit_id','site','fulfillment','settlement','supplements']) : [];
     $progressLabels = ['submitted'=>'待配送','dispatching'=>'配送中','delivered'=>'已配送','cancelled'=>'已撤销'];
 @endphp
 <section @class(['report-section','order-records'=>$hasTabs])>
@@ -54,16 +55,19 @@ use App\Services\OrderRecords;
 @else
 <h2>单位订单</h2>
 @endif
-<div class="table-wrap"><table><thead><tr>@if($page==='deliveries')<th>选择</th><th>打印记录</th>@endif<th>订单号</th>@if($admin)<th>单位</th>@endif<th>送货日期</th><th>状态</th><th>操作</th></tr></thead><tbody>
+<div class="table-wrap"><table><thead><tr>@if($page==='deliveries')<th>选择</th><th>打印记录</th>@endif<th>订单号</th>@if($admin)<th>单位</th>@endif<th>交付方式</th><th>交付日期</th><th>状态</th><th>操作</th></tr></thead><tbody>
 @forelse($orders as $order)
     @php($progress = OrderRecords::progress($order))
+    @php($mLabel = \App\Services\SystemSettings::FULFILLMENT_METHODS[$order->fulfillment_method ?? 'delivery'] ?? '自有车队配送')
     <tr>@if($page==='deliveries')
     <td data-label="选择">@if($order->status!=='cancelled')<input type="checkbox" form="delivery-print-selection" name="ids[]" value="{{ $order->id }}" aria-label="选择 {{ $order->number }}">@endif</td>
     <td data-label="打印记录">{{ $order->last_printed_at ?? '未打印' }} @if($order->last_printed_version && $order->last_printed_version!=$order->version)<strong>需重打</strong>@endif</td>
-    @endif<td data-label="订单号">{{ $order->number }}@if($order->source_order_id) · 补送@endif</td>@if($admin)<td class="admin-unit">{{ $order->unit_name }}</td>@endif<td data-label="送货日期">{{ $order->delivery_date }}</td>
+    @endif<td data-label="订单号">{{ $order->number }}@if($order->source_order_id) · 补送@endif</td>@if($admin)<td class="admin-unit">{{ $order->unit_name }}</td>@endif
+    <td data-label="交付方式">{{ $mLabel }}@if(!empty($order->tracking_number))<br><small class="muted">{{ ($order->carrier ? $order->carrier.' ' : '').$order->tracking_number }}</small>@endif</td>
+    <td data-label="交付日期">{{ $order->delivery_date }}</td>
     <td data-label="状态"><span class="tag {{ $progress }}">{{ $progressLabels[$progress] }}</span></td><td data-label="操作"><a href="/orders/{{ $order->id }}">查看详情</a></td></tr>
 @empty
-<tr><td colspan="{{ $page==='deliveries'?7:($admin?5:4) }}">
+<tr><td colspan="{{ $page==='deliveries'?8:($admin?6:5) }}">
 @if($admin)
     @include('portal-pages.empty-state',['emptyTitle'=>'暂无订单','emptyText'=>'各单位提交采购清单后，订单会出现在这里。'])
 @else

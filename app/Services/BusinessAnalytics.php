@@ -315,6 +315,30 @@ class BusinessAnalytics
             }
         }
 
+        if (\Illuminate\Support\Facades\Schema::hasColumn('units', 'discount_bp')) {
+            $discountedUnits = DB::table('units')->where('discount_bp', '<', 10000)->get(['id', 'name', 'discount_bp']);
+            foreach ($discountedUnits as $u) {
+                $bp = (int) $u->discount_bp;
+                foreach ($stocks as $pid => $item) {
+                    if ($item->price_cents === null || isset($seen[$u->id.'-'.$pid])) continue;
+                    $sell = Pricing::resolve((int) $item->price_cents, null, $bp);
+                    $avgCost = (int) round($item->balance_cents * 100 / $item->balance);
+                    if ($sell !== null && $sell < $avgCost) {
+                        $alerts[] = [
+                            'product_id' => (int) $pid,
+                            'product_name' => $item->name,
+                            'spec' => $item->spec,
+                            'measure' => $item->measure,
+                            'scope' => $u->name.' 折扣价 ('.Pricing::formatDiscount($bp).')',
+                            'sell_cents' => $sell,
+                            'avg_cost_cents' => $avgCost,
+                            'diff_cents' => $avgCost - $sell,
+                        ];
+                    }
+                }
+            }
+        }
+
         usort($alerts, fn ($a, $b) => $b['diff_cents'] <=> $a['diff_cents']);
         return array_slice($alerts, 0, 30);
     }

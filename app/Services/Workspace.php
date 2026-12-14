@@ -13,7 +13,7 @@ class Workspace
     public static function context($user): array
     {
         if (!$user) {
-            return ['unit' => null, 'cutoff' => (string) config('procurement.cutoff'), 'pending' => 0, 'pendingLabel' => ''];
+            return ['unit' => null, 'cutoff' => (string) config('procurement.cutoff'), 'cutoffEnabled' => Schedule::isCutoffEnabled(), 'pending' => 0, 'pendingLabel' => ''];
         }
 
         $admin = $user->role === 'admin';
@@ -39,6 +39,7 @@ class Workspace
         return [
             'unit' => $unit,
             'cutoff' => (string) config('procurement.cutoff'),
+            'cutoffEnabled' => Schedule::isCutoffEnabled(),
             'pending' => $pending,
             'pendingLabel' => $label,
         ];

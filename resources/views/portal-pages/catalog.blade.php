@@ -1,5 +1,8 @@
 @php
+use App\Services\Billing;
+use App\Services\Pricing;
 use App\Services\Schedule;
+use App\Services\SystemSettings;
 $collections = ['all'=>'全部商品','frequent'=>'常购商品','favorites'=>'我的收藏'];
 $visibleProducts = $products->filter(fn ($p) => match ($collection) {
     'frequent' => $frequencies->has($p->id),
@@ -17,20 +20,20 @@ $shortcutIcon = function (string $paths) {
 @if($plan)
     <div class="alert">{{ $editingPlan ? '正在编辑计划' : '已套用计划' }}「{{ $plan->name }}」，已带入仍可订购的商品。</div>
 @endif
-<form action="/orders" method="post" class="catalog" data-catalog data-collection-current="{{ $collection }}">
+<form action="/orders" method="post" class="catalog" data-catalog data-collection-current="{{ $collection }}" data-show-prices="{{ $showBuyerPrices ? '1' : '0' }}">
 @csrf<input type="hidden" name="token" value="{{ old('token', (string) Illuminate\Support\Str::uuid()) }}">
 <section class="catalog-main">
 <header class="catalog-banner">
-    <div><h1>粮油副食<span>集中配送</span></h1><p>米面粮油 · 蔬菜调料 · 按日配送 · 门店结算</p>
+    <div><h1>{{ $settings['catalog_title'] }}</h1><p>{{ $settings['catalog_subtitle'] }}</p>
         <div class="banner-tags">
-            <span>米面粮油</span><span>蔬菜调料</span><span>定时配送</span><span>月度对账</span>
+            @foreach($settings['catalog_tags'] as $tag)<span>{{ $tag }}</span>@endforeach
         </div>
     </div>
 </header>
 <div class="catalog-actions">
-    <a href="#order-basket"><span class="action-icon">{!! $actionIcon('<circle cx="9.2" cy="20" r="1.7"/><circle cx="17" cy="20" r="1.7"/><path d="M2.8 4h2.6l2.3 11h10.5l2.3-8H6.9"/>') !!}</span><span><strong>一键采购</strong><small>填写数量并提交清单</small></span></a>
-    <a href="/plans"><span class="action-icon">{!! $actionIcon('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10.2h18"/>') !!}</span><span><strong>计划采购</strong><small>套用已保存的采购清单</small></span></a>
-    <a href="/orders"><span class="action-icon">{!! $actionIcon('<path d="M2.5 6.5h11v9h-11z"/><path d="M13.5 10h3.8l3.2 3.2v2.3h-7"/><circle cx="6.8" cy="17.8" r="1.9"/><circle cx="17.2" cy="17.8" r="1.9"/>') !!}</span><span><strong>订单跟踪</strong><small>查看配送进度</small></span></a>
+    <a href="#order-basket"><span class="action-icon">{!! $actionIcon('<circle cx="9.2" cy="20" r="1.7"/><circle cx="17" cy="20" r="1.7"/><path d="M2.8 4h2.6l2.3 11h10.5l2.3-8H6.9"/>') !!}</span><span><strong>一键订货</strong><small>扫码或搜索快速加购</small></span></a>
+    <a href="/plans"><span class="action-icon">{!! $actionIcon('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10.2h18"/>') !!}</span><span><strong>常订计划</strong><small>套用已保存的订货清单</small></span></a>
+    <a href="/orders"><span class="action-icon">{!! $actionIcon('<path d="M2.5 6.5h11v9h-11z"/><path d="M13.5 10h3.8l3.2 3.2v2.3h-7"/><circle cx="6.8" cy="17.8" r="1.9"/><circle cx="17.2" cy="17.8" r="1.9"/>') !!}</span><span><strong>订单与物流</strong><small>查看履约进度与运单号</small></span></a>
 </div>
 @php
 $categoryIcons = [
@@ -69,15 +72,23 @@ $defaultCategoryIcon = '<path d="M4.5 8.5 12 3.5l7.5 5v11a1 1 0 0 1-1 1h-13a1 1 
 </div>
 <div class="catalog-grid">
 @forelse($products as $p)
-<article class="produce" data-frequency="{{ $frequencies->get($p->id,0) }}" data-product-id="{{ $p->id }}" @if(!$visibleProducts->has($loop->index)) hidden @endif data-product-category="{{ $p->category }}" data-product-spec="{{ $p->spec }}" data-product="{{ $p->name.' '.$p->category.' '.$p->spec }}">
+@php
+    $searchTokens = trim(implode(' ', array_filter([$p->name, $p->category, $p->spec, $p->sku ?? '', $p->barcode ?? ''])));
+@endphp
+<article class="produce" data-frequency="{{ $frequencies->get($p->id,0) }}" data-product-id="{{ $p->id }}" @if(!$visibleProducts->has($loop->index)) hidden @endif data-product-category="{{ $p->category }}" data-product-spec="{{ $p->spec }}" data-product-sku="{{ $p->sku ?? '' }}" data-product-barcode="{{ $p->barcode ?? '' }}" data-product="{{ $searchTokens }}">
 <div class="produce-image" data-product-detail="{{ $p->id }}">
 @if($p->image)<img src="{{ str_starts_with($p->image, 'product-images/') ? '/'.$p->image : '/assets/produce/'.$p->image.'.webp' }}" alt="" loading="lazy">@else<span aria-hidden="true">{{ mb_substr($p->name,0,1) }}</span>@endif
 @if($frequencies->get($p->id,0))<span class="produce-badge">常购 {{ $frequencies->get($p->id,0) }} 次</span>@endif
 <button class="favorite-control" type="button" data-favorite-url="/catalog/{{ $p->id }}/favorite"
     aria-label="收藏 {{ $p->name }}" aria-pressed="{{ $favorites->has($p->id)?'true':'false' }}"><span aria-hidden="true">{{ $favorites->has($p->id)?'★':'☆' }}</span></button>
 </div>
-<div class="produce-body"><h3><button type="button" class="produce-name" data-product-detail="{{ $p->id }}">{{ $p->name }}</button></h3><p>{{ $p->spec }} · {{ $p->measure }}</p>
-<label class="stepper"><span class="sr">订购 {{ $p->name }} 数量（{{ $p->measure }}）</span><button type="button" data-step="-1" aria-label="减少 {{ $p->name }}">−</button><input name="items[{{ $p->id }}]" type="number" min="0" max="999999.99" step="0.01" value="{{ old('items.'.$p->id,$quantities[$p->id]??'') }}" placeholder="0" inputmode="decimal" data-item="{{ $p->name }}" data-image="{{ $p->image ? (str_starts_with($p->image,'product-images/') ? '/'.$p->image : '/assets/produce/'.$p->image.'.webp') : '' }}" data-measure="{{ $p->measure }}"><button type="button" data-step="1" aria-label="增加 {{ $p->name }}">+</button></label>
+<div class="produce-body">
+    <h3><button type="button" class="produce-name" data-product-detail="{{ $p->id }}">{{ $p->name }}</button></h3>
+    <p>{{ $p->sku ? $p->sku.' · ' : '' }}{{ $p->spec }} · {{ $p->measure }}</p>
+    @if($showBuyerPrices)
+        <p class="produce-price" style="font-weight:700;color:#0c8a44;margin:2px 0 6px">{{ Billing::show($p->effective_price_cents) }} <small style="font-weight:400;color:#52675b">/ {{ $p->measure }}</small></p>
+    @endif
+<label class="stepper"><span class="sr">订购 {{ $p->name }} 数量（{{ $p->measure }}）</span><button type="button" data-step="-1" aria-label="减少 {{ $p->name }}">−</button><input name="items[{{ $p->id }}]" type="number" min="0" max="999999.99" step="0.01" value="{{ old('items.'.$p->id,$quantities[$p->id]??'') }}" placeholder="0" inputmode="decimal" data-item="{{ $p->name }}" data-price-cents="{{ $showBuyerPrices ? (int) $p->effective_price_cents : '' }}" data-image="{{ $p->image ? (str_starts_with($p->image,'product-images/') ? '/'.$p->image : '/assets/produce/'.$p->image.'.webp') : '' }}" data-measure="{{ $p->measure }}"><button type="button" data-step="1" aria-label="增加 {{ $p->name }}">+</button></label>
 </div></article>
 @empty<div class="empty">暂无可订商品。</div>@endforelse
 </div><p class="empty" data-empty @if($products->isEmpty() || $visibleProducts->isNotEmpty()) hidden @endif>当前清单暂无商品。</p>
@@ -86,24 +97,32 @@ $defaultCategoryIcon = '<path d="M4.5 8.5 12 3.5l7.5 5v11a1 1 0 0 1-1 1h-13a1 1 
 </section>
 <div class="catalog-aside">
 <aside id="order-basket" class="panel basket" tabindex="-1">
-<div class="basket-title"><h2>采购清单 <span class="tag" data-count>0 种</span></h2><button type="button" class="quiet" data-clear disabled>清空</button></div>
+<div class="basket-title"><h2>订货清单 <span class="tag" data-count>0 种</span></h2><button type="button" class="quiet" data-clear disabled>清空</button></div>
 <div class="picked" data-picked>请在商品目录填写订购数量。</div>
+@if($showBuyerPrices)
+<p class="amount-box" data-basket-total hidden style="margin:8px 0">预估合计　<strong data-total-amount>¥0.00</strong></p>
+@endif
 <p class="sr" role="status" data-selection-status></p>
-<label>送货日期<input type="date" required name="delivery_date" min="{{ Schedule::firstDay() }}" max="{{ now()->addDays(60)->toDateString() }}" value="{{ old('delivery_date',$suggestedDate) }}"></label>
+<label>期望交付日期<input type="date" required name="delivery_date" min="{{ Schedule::firstDay() }}" max="{{ now()->addDays(60)->toDateString() }}" value="{{ old('delivery_date',$suggestedDate) }}"></label>
+<label>交付方式<select name="fulfillment_method">
+@foreach(SystemSettings::FULFILLMENT_METHODS as $mKey => $mLabel)
+    <option value="{{ $mKey }}" @selected(old('fulfillment_method', $settings['default_fulfillment']) === $mKey)>{{ $mLabel }}</option>
+@endforeach
+</select></label>
 @if($sites->isNotEmpty())
 <label>收货点<select name="site_id"><option value="">单位默认地址</option>
 @foreach($sites as $site)<option value="{{ $site->id }}" @selected(old('site_id') == $site->id)>{{ $site->name }} · {{ $site->address }}</option>@endforeach
 </select></label>
 @endif
 <div class="address"><strong>{{ $unit->contact }} · {{ $unit->phone }}</strong><p>{{ $unit->address }}</p></div>
-<label>备注（选填）<textarea name="note" maxlength="500" rows="2" placeholder="填写送货要求">{{ old('note') }}</textarea></label>
-<p class="payment">无需在线付款 · 按单位结算</p>
-<button class="primary wide" @disabled($products->isEmpty())>提交采购清单</button>
+<label>备注（选填）<textarea name="note" maxlength="500" rows="2" placeholder="填写发货、打托或收货要求">{{ old('note') }}</textarea></label>
+<p class="payment">无需在线付款 · 按单位对公结算</p>
+<button class="primary wide" @disabled($products->isEmpty())>提交订货清单</button>
 <details class="plan-from-cart" @if($editingPlan || old('plan_name')) open @endif>
-    <summary>{{ $editingPlan?'修改采购计划':'保存为采购计划' }}</summary>
+    <summary>{{ $editingPlan?'修改常订计划':'保存为常订计划' }}</summary>
     @if($editingPlan)<input type="hidden" name="plan_id" value="{{ $plan->id }}">@endif
     <label>计划名称<input name="plan_name" maxlength="80" value="{{ old('plan_name',$editingPlan?$plan->name:'') }}"></label>
-    <label>建议配送日<select name="weekday">
+    <label>建议交付日<select name="weekday">
         <option value="">每次确认时选择</option>
         @foreach(['周一','周二','周三','周四','周五','周六','周日'] as $index=>$weekday)
             <option value="{{ $index+1 }}" @selected((int)old('weekday',$editingPlan?$plan->weekday:0)===$index+1)>{{ $weekday }}</option>
@@ -113,37 +132,37 @@ $defaultCategoryIcon = '<path d="M4.5 8.5 12 3.5l7.5 5v11a1 1 0 0 1-1 1h-13a1 1 
 </details>
 </aside>
 <section class="panel shortcuts"><h2>快捷入口</h2><div>
-    <a href="/orders">{!! $shortcutIcon('<path d="M8.5 6h12M8.5 12h12M8.5 18h12"/><path d="M3.6 6h.01M3.6 12h.01M3.6 18h.01"/>') !!}采购明细</a>
-    <a href="/plans">{!! $shortcutIcon('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10.2h18"/>') !!}采购计划</a>
-    <a href="/orders?status=dispatching">{!! $shortcutIcon('<path d="M2.5 6.5h11v9h-11z"/><path d="M13.5 10h3.8l3.2 3.2v2.3h-7"/><circle cx="6.8" cy="17.8" r="1.9"/><circle cx="17.2" cy="17.8" r="1.9"/>') !!}配送跟踪</a>
+    <a href="/orders">{!! $shortcutIcon('<path d="M8.5 6h12M8.5 12h12M8.5 18h12"/><path d="M3.6 6h.01M3.6 12h.01M3.6 18h.01"/>') !!}订货明细</a>
+    <a href="/plans">{!! $shortcutIcon('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10.2h18"/>') !!}常订计划</a>
+    <a href="/orders?status=dispatching">{!! $shortcutIcon('<path d="M2.5 6.5h11v9h-11z"/><path d="M13.5 10h3.8l3.2 3.2v2.3h-7"/><circle cx="6.8" cy="17.8" r="1.9"/><circle cx="17.2" cy="17.8" r="1.9"/>') !!}物流跟踪</a>
     <a href="/catalog?view=frequent">{!! $shortcutIcon('<path d="M12 4.5 14.4 9l5 .5-3.8 3.4 1.1 4.9L12 15.3 7.3 17.8l1.1-4.9L4.6 9.5l5-.5z"/>') !!}常购清单</a>
     <a href="/catalog?view=favorites">{!! $shortcutIcon('<path d="M12 3.6 14.5 9l5.9.6-4.5 3.9 1.3 5.8L12 16.3 6.8 19.3l1.3-5.8L3.6 9.6 9.5 9z"/>') !!}我的收藏</a>
 </div></section>
 @if(!empty($latestOrder))
 <section class="panel track-card">
-    <h2>{!! $shortcutIcon('<path d="M2.5 6.5h11v9h-11z"/><path d="M13.5 10h3.8l3.2 3.2v2.3h-7"/><circle cx="6.8" cy="17.8" r="1.9"/><circle cx="17.2" cy="17.8" r="1.9"/>') !!}配送跟踪</h2>
+    <h2>{!! $shortcutIcon('<path d="M2.5 6.5h11v9h-11z"/><path d="M13.5 10h3.8l3.2 3.2v2.3h-7"/><circle cx="6.8" cy="17.8" r="1.9"/><circle cx="17.2" cy="17.8" r="1.9"/>') !!}履约跟踪</h2>
     <ul class="track-steps">
         <li class="done"><span class="step-dot">1</span><span><strong>已下单</strong><br>{{ $latestOrder->number }}</span></li>
-        <li @class(['done'=>$latestOrder->dispatched_at,'current'=>!$latestOrder->dispatched_at && $latestOrder->status!=='cancelled'])><span class="step-dot">2</span><span><strong>配送中</strong><br>{{ $latestOrder->dispatched_at?'配送方已发车':'等待配送方开始配送' }}</span></li>
-        <li @class(['done'=>$latestOrder->status==='delivered','current'=>\App\Services\OrderRecords::progress($latestOrder)==='dispatching'])><span class="step-dot">3</span><span><strong>已签收</strong><br>{{ $latestOrder->status==='delivered'?'实送数量已登记':'送达后由配送方登记实送' }}</span></li>
+        <li @class(['done'=>$latestOrder->dispatched_at,'current'=>!$latestOrder->dispatched_at && $latestOrder->status!=='cancelled'])><span class="step-dot">2</span><span><strong>发货 / 配送中</strong><br>{{ $latestOrder->dispatched_at ? ($latestOrder->tracking_number ? ($latestOrder->carrier ? $latestOrder->carrier.' ' : '').$latestOrder->tracking_number : '供货方已安排发货') : '等待供货方发货' }}</span></li>
+        <li @class(['done'=>$latestOrder->status==='delivered','current'=>\App\Services\OrderRecords::progress($latestOrder)==='dispatching'])><span class="step-dot">3</span><span><strong>已交付签收</strong><br>{{ $latestOrder->status==='delivered'?'实送数量已登记':'交付后由供货方登记实收' }}</span></li>
     </ul>
-    <p class="pop-note">送货日期 {{ $latestOrder->delivery_date }}</p>
+    <p class="pop-note">{{ SystemSettings::FULFILLMENT_METHODS[$latestOrder->fulfillment_method ?? 'delivery'] ?? '配送' }} · 交付日 {{ $latestOrder->delivery_date }}</p>
     <a class="button wide" href="/orders/{{ $latestOrder->id }}">查看订单详情</a>
 </section>
 @endif
 <section class="panel feature-card">
     <h2>平台说明</h2>
     <ul>
-        <li><span>1</span>门店专属 · 粮油集中配送</li>
-        <li><span>2</span>一键下单 · 无需在线付款</li>
-        <li><span>3</span>定时配送 · 按日发货</li>
+        <li><span>1</span>企业专属 · 全品类在线订货</li>
+        <li><span>2</span>扫码速查 · 支持编码与条码检索</li>
+        <li><span>3</span>灵活履约 · 车队配送、物流或自提</li>
         <li><span>4</span>对公结算 · 月度统一对账</li>
-        <li><span>5</span>批次可查 · 来源可追溯</li>
-        <li><span>6</span>电子发票 · 线上下载</li>
+        <li><span>5</span>批次可查 · 质检凭证可追溯</li>
+        <li><span>6</span>电子发票 · 含税明细线上归档</li>
     </ul>
 </section>
 </div>
-<div class="mobile-order-bar"><span data-count>0 种</span><a class="primary button" href="#order-basket">查看采购清单</a></div>
+<div class="mobile-order-bar"><span data-count>0 种</span><a class="primary button" href="#order-basket">查看订货清单</a></div>
 </form>
 
 <div class="product-modal" data-product-modal data-open="false" role="dialog" aria-modal="true" aria-labelledby="product-modal-title" hidden>
@@ -158,7 +177,7 @@ $defaultCategoryIcon = '<path d="M4.5 8.5 12 3.5l7.5 5v11a1 1 0 0 1-1 1h-13a1 1 
         <dl class="modal-meta">
             <div><dt>计量单位</dt><dd data-modal-measure>—</dd></div>
             <div><dt>所属分类</dt><dd data-modal-category>—</dd></div>
-            <div><dt>历史订购</dt><dd data-modal-frequency>—</dd></div>
+            <div><dt>商品编码</dt><dd data-modal-sku>—</dd></div>
             <div><dt>当前数量</dt><dd data-modal-quantity>0</dd></div>
         </dl>
     </div>

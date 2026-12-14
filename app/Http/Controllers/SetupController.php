@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\OperationLog;
 use App\Services\ProductOrder;
 use App\Services\Quantity;
+use App\Services\SystemSettings;
 use App\Services\Workbook;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -29,7 +30,12 @@ class SetupController
         $stock = $filters['stock'] ?? '';
         $perPage = (int) ($filters['per_page'] ?? 15);
         $builder = ProductOrder::apply(DB::table('products')
-            ->when($query !== '', fn ($items) => $items->whereLike('name', '%'.$query.'%'))
+            ->when($query !== '', fn ($items) => $items->where(function ($sub) use ($query) {
+                $term = '%'.$query.'%';
+                $sub->whereLike('name', $term)
+                    ->orWhereLike('sku', $term)
+                    ->orWhereLike('barcode', $term);
+            }))
             ->when($selectedCategory !== '', fn ($items) => $items->where('category', $selectedCategory))
             ->when($stock === 'available', fn ($items) => $items->where('active', true)->whereNotNull('price_cents'))
             ->when($stock === 'unpriced', fn ($items) => $items->where('active', true)->whereNull('price_cents'))
@@ -40,36 +46,107 @@ class SetupController
 
     public function manage(Request $request)
     {
-        $units=DB::table('units')->orderBy('id')->get();
+        $units = DB::table('units')->orderBy('id')->get();
         [$builder, $query, $selectedCategory, $stock, $perPage] = $this->productFilters($request);
-        $categories = collect(ProductOrder::CATEGORIES)
+        $categories = collect(ProductOrder::categories())
             ->merge(DB::table('products')->distinct()->pluck('category'))
             ->unique()->values();
         $products = $builder
             ->paginate($perPage)
             ->withQueryString()
             ->fragment('products');
-        $buyers=DB::table('users')->where('role','buyer')->get()->keyBy('unit_id');
-        $staffAccounts=User::whereIn('role',array_keys(User::STAFF_ROLES))->orderBy('role')->orderBy('name')->get();
-        return view('portal',compact('staffAccounts','units','products','buyers','query','categories','selectedCategory','stock','perPage')+['page'=>'manage']);
+        $buyers = DB::table('users')->where('role', 'buyer')->get()->keyBy('unit_id');
+        $staffAccounts = User::whereIn('role', array_keys(User::STAFF_ROLES))->orderBy('role')->orderBy('name')->get();
+        $settings = SystemSettings::all();
+        $presets = SystemSettings::PRESETS;
+
+        return view('portal', compact(
+            'staffAccounts', 'units', 'products', 'buyers',
+            'query', 'categories', 'selectedCategory', 'stock', 'perPage',
+            'settings', 'presets'
+        ) + ['page' => 'manage']);
+    }
+
+    public function applyPreset(Request $request)
+    {
+        $data = $request->validate([
+            'preset' => ['required', Rule::in(array_keys(SystemSettings::PRESETS))],
+        ]);
+        $applied = DB::transaction(function () use ($data, $request) {
+            $applied = SystemSettings::applyPreset($data['preset']);
+            OperationLog::record($request->user()->id, '应用行业模板', SystemSettings::PRESETS[$data['preset']]['label'], [
+                '预设编码' => $data['preset'],
+            ]);
+            return $applied;
+        }, 3);
+
+        return redirect('/admin/manage#settings')
+            ->with('message', '已切换至「'.SystemSettings::PRESETS[$applied['industry_preset']]['label'].'」行业预设配置。');
+    }
+
+    public function saveSettings(Request $request)
+    {
+        $data = $request->validate([
+            'catalog_title' => 'required|string|max:80',
+            'catalog_subtitle' => 'required|string|max:140',
+            'catalog_tags' => 'required|string|max:200',
+            'categories' => 'required|string|max:1000',
+            'expense_categories' => 'required|string|max:1000',
+            'cutoff_enabled' => 'required|boolean',
+            'show_buyer_prices' => 'required|boolean',
+            'default_fulfillment' => ['required', Rule::in(array_keys(SystemSettings::FULFILLMENT_METHODS))],
+            'default_tax_rate' => 'required|numeric|min:0|max:100|decimal:0,2',
+        ]);
+
+        $categories = SystemSettings::parseLineOrCommaList($data['categories'], 30, 40);
+        $expenseCategories = SystemSettings::parseLineOrCommaList($data['expense_categories'], 20, 32);
+        $tags = SystemSettings::parseLineOrCommaList($data['catalog_tags'], 6, 20);
+        if (!$categories || !$expenseCategories) {
+            throw ValidationException::withMessages(['categories' => '商品分类和经营费用分类至少各保留 1 项。']);
+        }
+
+        $taxBp = Quantity::parse($data['default_tax_rate']);
+        $payload = [
+            'catalog_title' => trim($data['catalog_title']),
+            'catalog_subtitle' => trim($data['catalog_subtitle']),
+            'catalog_tags' => $tags ?: ['标准品控', '专属折扣', '多仓配送', '月度对账'],
+            'categories' => $categories,
+            'expense_categories' => $expenseCategories,
+            'cutoff_enabled' => (bool) $data['cutoff_enabled'],
+            'show_buyer_prices' => (bool) $data['show_buyer_prices'],
+            'default_fulfillment' => $data['default_fulfillment'],
+            'default_tax_rate_bp' => $taxBp,
+        ];
+
+        DB::transaction(function () use ($payload, $request) {
+            SystemSettings::save($payload);
+            OperationLog::record($request->user()->id, '更新系统与行业设置', '系统配置', $payload);
+        }, 3);
+
+        return redirect('/admin/manage#settings')->with('message', '系统与行业配置已保存。');
     }
 
     public function exportProducts(Request $request)
     {
-        $headers = ['商品ID', '商品名称', '分类', '规格', '计量单位', '单价（元）', '可订状态', '批次追溯'];
+        $headers = ['商品ID', '商品编码(SKU)', '条形码', '商品名称', '分类', '规格', '计量单位', '单价（元）', '税率(%)', '可订状态', '批次追溯', '效期管理'];
         if ($request->boolean('template')) {
+            $defaultTax = SystemSettings::get('default_tax_rate_bp') / 100;
+            $cats = ProductOrder::categories();
             $sample = [
                 $headers,
-                ['', '东北珍珠米', '大米', '25kg 真空包装', '斤', 4.5, '可订', '实送时必填'],
-                ['', '土豆', '蔬菜', '散装', '斤', 2.8, '可订', '按需登记'],
+                ['', 'SKU-1001', '6901234567890', 'A4 高白复印纸', $cats[0] ?? '主营商品', '70g 500张×8包/箱', '箱', 168.00, $defaultTax, '可订', '按需登记', '不限效期'],
+                ['', 'SKU-1002', '', '丁腈防护手套', $cats[1] ?? '标准配件', 'L码 100只/盒', '盒', 26.50, $defaultTax, '可订', '实送时必填', '必填效期'],
             ];
             $guide = [
                 ['字段', '说明'],
-                ['商品ID', '新增商品请留空；填写已有商品ID时按ID更新（可同步改名或改价）。'],
-                ['商品名称 / 分类 / 规格 / 计量单位', '均为必填项。未填商品ID时，按「商品名称 + 规格 + 计量单位」匹配已有商品更新，未命中则自动新增。'],
-                ['单价（元）', '填 0 至 999999.99 的数字（最多两位小数），留空表示待定价。'],
+                ['商品ID / 商品编码(SKU)', '新增商品请留空商品ID；填写已有商品ID或已有SKU时按其匹配更新。SKU如填写须全局唯一。'],
+                ['条形码', '选填（如 69 国际商品条码），支持扫码枪检索订货与盘点。'],
+                ['商品名称 / 分类 / 规格 / 计量单位', '均为必填项。未填ID和SKU时，按「商品名称 + 规格 + 计量单位」匹配已有商品更新，未命中则自动新增。'],
+                ['单价（元）', '填 0 至 999999.99 的含税单价（最多两位小数），留空表示待定价。'],
+                ['税率(%)', '填 0 至 100 的数字（如 13、9、3、0），留空默认使用系统默认税率。'],
                 ['可订状态', '填「可订」或「下架」，留空默认为可订。'],
                 ['批次追溯', '填「实送时必填」或「按需登记」，留空默认为按需登记。'],
+                ['效期管理', '填「必填效期」或「不限效期」，留空默认为不限效期（适合无保质期的工业品/百货）。'],
             ];
             return response()->download(Workbook::make(['商品清单' => $sample, '填写说明' => $guide]), '商品导入模板.xlsx',
                 ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])->deleteFileAfterSend();
@@ -80,13 +157,17 @@ class SetupController
         foreach ($builder->get() as $p) {
             $rows[] = [
                 (int) $p->id,
+                $p->sku ?? '',
+                $p->barcode ?? '',
                 $p->name,
                 $p->category,
                 $p->spec,
                 $p->measure,
                 $p->price_cents === null ? '' : $p->price_cents / 100,
+                ($p->tax_rate_bp ?? 0) / 100,
                 $p->active ? '可订' : '下架',
                 $p->trace_required ? '实送时必填' : '按需登记',
+                ($p->expiry_required ?? false) ? '必填效期' : '不限效期',
             ];
         }
         return response()->download(Workbook::make(['商品清单' => $rows]), '商品清单-'.now()->toDateString().'.xlsx',
@@ -118,13 +199,17 @@ class SetupController
 
         $aliases = [
             'id' => ['商品ID', 'ID'],
+            'sku' => ['商品编码(SKU)', '商品编码（SKU）', '商品编码', 'SKU', '货号'],
+            'barcode' => ['条形码', '商品条码', '条码'],
             'name' => ['商品名称', '名称', '商品'],
             'category' => ['分类', '商品分类'],
-            'spec' => ['规格'],
+            'spec' => ['规格', '型号规格'],
             'measure' => ['计量单位', '单位'],
-            'price' => ['单价（元）', '单价(元)', '单价', '每计量单位单价（元）'],
+            'price' => ['单价（元）', '单价(元)', '单价', '每计量单位单价（元）', '含税单价（元）'],
+            'tax_rate' => ['税率(%)', '税率（%）', '税率'],
             'active' => ['可订状态', '状态'],
             'trace' => ['批次追溯', '追溯'],
+            'expiry' => ['效期管理', '保质期管理', '有效期管理'],
         ];
         $columns = [];
         foreach ($rawRows[$headerIndex] as $colIdx => $label) {
@@ -141,8 +226,10 @@ class SetupController
             }
         }
 
+        $defaultTaxBp = (int) SystemSettings::get('default_tax_rate_bp');
         $parsed = [];
         $seenIds = [];
+        $seenSkus = [];
         $seenKeys = [];
         for ($i = $headerIndex + 1; $i < count($rawRows); $i++) {
             $cells = $rawRows[$i];
@@ -171,6 +258,25 @@ class SetupController
                 $seenIds[$id] = $lineNo;
             }
 
+            $sku = $read('sku');
+            if ($sku !== '') {
+                if (mb_strlen($sku) > 40) {
+                    throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：商品编码(SKU)最多 40 个字符。"]);
+                }
+                if (isset($seenSkus[$sku])) {
+                    throw ValidationException::withMessages(['file' => "第 {$lineNo} 行与第 {$seenSkus[$sku]} 行商品编码(SKU)重复（{$sku}）。"]);
+                }
+                $seenSkus[$sku] = $lineNo;
+            } else {
+                $sku = null;
+            }
+
+            $barcode = $read('barcode');
+            if ($barcode !== '' && mb_strlen($barcode) > 40) {
+                throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：条形码最多 40 个字符。"]);
+            }
+            $barcode = $barcode !== '' ? $barcode : null;
+
             $name = $read('name');
             $category = $read('category');
             $spec = $read('spec');
@@ -198,6 +304,19 @@ class SetupController
                 }
             }
 
+            $taxText = rtrim($read('tax_rate'), '%');
+            $taxRateBp = $defaultTaxBp;
+            if ($taxText !== '') {
+                try {
+                    $taxRateBp = Quantity::parse($taxText);
+                    if ($taxRateBp > 10000) {
+                        throw new \RuntimeException('tax > 100');
+                    }
+                } catch (\Throwable) {
+                    throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：税率须为 0 至 100 的数字（最多两位小数）。"]);
+                }
+            }
+
             $activeText = $read('active');
             if ($activeText === '' || in_array($activeText, ['可订', '在售', '启用', '已启用', '是', '1'], true)) {
                 $active = true;
@@ -216,10 +335,20 @@ class SetupController
                 throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：批次追溯请填“实送时必填”或“按需登记”。"]);
             }
 
+            $expiryText = $read('expiry');
+            if ($expiryText === '' || in_array($expiryText, ['不限效期', '选填效期', '选填', '否', '0'], true)) {
+                $expiry = false;
+            } elseif (in_array($expiryText, ['必填效期', '必填', '是', '1'], true)) {
+                $expiry = true;
+            } else {
+                throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：效期管理请填“必填效期”或“不限效期”。"]);
+            }
+
             $parsed[] = [
-                'line' => $lineNo, 'id' => $id, 'name' => $name, 'category' => $category,
-                'spec' => $spec, 'measure' => $measure, 'price_cents' => $priceCents,
-                'active' => $active, 'trace_required' => $trace,
+                'line' => $lineNo, 'id' => $id, 'sku' => $sku, 'barcode' => $barcode,
+                'name' => $name, 'category' => $category, 'spec' => $spec, 'measure' => $measure,
+                'price_cents' => $priceCents, 'tax_rate_bp' => $taxRateBp,
+                'active' => $active, 'trace_required' => $trace, 'expiry_required' => $expiry,
             ];
         }
 
@@ -230,7 +359,12 @@ class SetupController
             throw ValidationException::withMessages(['file' => '单次最多导入 1000 条商品。']);
         }
 
-        $summary = DB::transaction(function () use ($parsed, $request) {
+        $hasSkuCol = isset($columns['sku']);
+        $hasBarcodeCol = isset($columns['barcode']);
+        $hasTaxCol = isset($columns['tax_rate']);
+        $hasExpiryCol = isset($columns['expiry']);
+
+        $summary = DB::transaction(function () use ($parsed, $request, $hasSkuCol, $hasBarcodeCol, $hasTaxCol, $hasExpiryCol) {
             $created = $updated = $repriced = 0;
             $now = now();
             foreach ($parsed as $row) {
@@ -241,22 +375,46 @@ class SetupController
                     if (!$existing) {
                         throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：商品ID #{$row['id']} 不存在。"]);
                     }
-                    $conflict = DB::table('products')
-                        ->where(['name' => $row['name'], 'spec' => $row['spec'], 'measure' => $row['measure']])
-                        ->where('id', '!=', $existing->id)->exists();
-                    if ($conflict) {
-                        throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：已存在相同名称、规格与计量单位的其它商品。"]);
-                    }
-                } else {
+                } elseif ($row['sku'] !== null) {
+                    $existing = DB::table('products')->where('sku', $row['sku'])->lockForUpdate()->first();
+                }
+
+                if (!$existing && $row['id'] === null) {
                     $existing = DB::table('products')
                         ->where(['name' => $row['name'], 'spec' => $row['spec'], 'measure' => $row['measure']])
                         ->lockForUpdate()->first();
                 }
 
+                if ($existing) {
+                    $tupleConflict = DB::table('products')
+                        ->where(['name' => $row['name'], 'spec' => $row['spec'], 'measure' => $row['measure']])
+                        ->where('id', '!=', $existing->id)->exists();
+                    if ($tupleConflict) {
+                        throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：已存在相同名称、规格与计量单位的其它商品。"]);
+                    }
+                }
+
+                $nextSku = $hasSkuCol ? $row['sku'] : ($existing->sku ?? null);
+                if ($nextSku !== null) {
+                    $skuConflict = DB::table('products')->where('sku', $nextSku)
+                        ->when($existing, fn ($q) => $q->where('id', '!=', $existing->id))->exists();
+                    if ($skuConflict) {
+                        throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：商品编码(SKU) {$nextSku} 已被其他商品占用。"]);
+                    }
+                }
+
                 $payload = [
-                    'name' => $row['name'], 'category' => $row['category'], 'spec' => $row['spec'],
-                    'measure' => $row['measure'], 'price_cents' => $row['price_cents'],
-                    'active' => $row['active'], 'trace_required' => $row['trace_required'],
+                    'sku' => $nextSku,
+                    'barcode' => $hasBarcodeCol ? $row['barcode'] : ($existing->barcode ?? null),
+                    'name' => $row['name'],
+                    'category' => $row['category'],
+                    'spec' => $row['spec'],
+                    'measure' => $row['measure'],
+                    'price_cents' => $row['price_cents'],
+                    'tax_rate_bp' => $hasTaxCol || !$existing ? $row['tax_rate_bp'] : (int) ($existing->tax_rate_bp ?? 0),
+                    'active' => $row['active'],
+                    'trace_required' => $row['trace_required'],
+                    'expiry_required' => $hasExpiryCol || !$existing ? $row['expiry_required'] : (bool) ($existing->expiry_required ?? false),
                     'updated_at' => $now,
                 ];
 
@@ -294,39 +452,73 @@ class SetupController
 
     public function unit(Request $request)
     {
-        $id=$request->integer('id');
-        $buyer=DB::table('users')->where(['unit_id'=>$id,'role'=>'buyer'])->first();
-        $data=$request->validate(['id'=>'nullable|exists:units,id','name'=>['required','string','max:100',Rule::unique('units')->ignore($id)],
-            'contact'=>'required|string|max:60','phone'=>'required|string|max:40','address'=>'required|string|max:220',
-            'username'=>['required','alpha_dash:ascii','max:60',Rule::unique('users')->ignore($buyer?->id)],
-            'account_password'=>[$buyer?'nullable':'required','string','min:10',function ($attribute,$value,$fail) {
-                if (strlen($value)>72) $fail('密码最多 72 字节。');
-            }],'active'=>'required|boolean']);
-        DB::transaction(function () use ($data,$buyer,$id) {
-            $values=collect($data)->only(['name','contact','phone','address'])->all()+['updated_at'=>now()];
+        $id = $request->integer('id');
+        $buyer = DB::table('users')->where(['unit_id' => $id, 'role' => 'buyer'])->first();
+        $data = $request->validate([
+            'id' => 'nullable|exists:units,id',
+            'name' => ['required', 'string', 'max:100', Rule::unique('units')->ignore($id)],
+            'contact' => 'required|string|max:60',
+            'phone' => 'required|string|max:40',
+            'address' => 'required|string|max:220',
+            'discount' => 'nullable|numeric|min:1|max:200|decimal:0,2',
+            'username' => ['required', 'alpha_dash:ascii', 'max:60', Rule::unique('users')->ignore($buyer?->id)],
+            'account_password' => [$buyer ? 'nullable' : 'required', 'string', 'min:10', function ($attribute, $value, $fail) {
+                if (strlen($value) > 72) $fail('密码最多 72 字节。');
+            }],
+            'active' => 'required|boolean',
+        ]);
+        $discountBp = isset($data['discount']) && $data['discount'] !== ''
+            ? Quantity::parse($data['discount'])
+            : 10000;
+
+        DB::transaction(function () use ($data, $discountBp, $buyer, $id) {
+            $values = collect($data)->only(['name', 'contact', 'phone', 'address'])->all()
+                + ['discount_bp' => $discountBp, 'updated_at' => now()];
             if ($id) DB::table('units')->whereId($id)->update($values);
-            $unit=$id?:DB::table('units')->insertGetId($values+['created_at'=>now()]);
-            $account=['username'=>$data['username'],'name'=>$data['name'],'role'=>'buyer','active'=>$data['active'],'unit_id'=>$unit];
-            if (!empty($data['account_password'])) $account['password']=$data['account_password'];
+            $unit = $id ?: DB::table('units')->insertGetId($values + ['created_at' => now()]);
+            $account = ['username' => $data['username'], 'name' => $data['name'], 'role' => 'buyer', 'active' => $data['active'], 'unit_id' => $unit];
+            if (!empty($data['account_password'])) $account['password'] = $data['account_password'];
             if ($buyer) User::findOrFail($buyer->id)->update($account);
             else User::create($account);
-        },3);
-        return back()->with('message','单位和账号已保存。');
+        }, 3);
+        return back()->with('message', '客户单位和账号已保存。');
     }
 
     public function product(Request $request)
     {
-        $id=$request->integer('id');
-        $data=$request->validate(['id'=>'nullable|exists:products,id',
-            'name'=>['required','string','max:80',Rule::unique('products')->where('spec',$request->input('spec'))->where('measure',$request->input('measure'))->ignore($id)],
-            'category'=>'required|string|max:40','spec'=>'required|string|max:80','measure'=>'required|string|max:12','active'=>'required|boolean','price'=>'nullable','trace_required'=>'sometimes|boolean',
-            'remove_image'=>'nullable|boolean',
-            'image'=>'nullable|image|mimes:jpg,jpeg,png,webp|max:5120|dimensions:max_width=4096,max_height=4096']);
+        $id = $request->integer('id');
+        $skuInput = trim((string) $request->input('sku', ''));
+        $request->merge(['sku' => $skuInput !== '' ? $skuInput : null]);
+
+        $data = $request->validate([
+            'id' => 'nullable|exists:products,id',
+            'sku' => ['nullable', 'string', 'max:40', Rule::unique('products', 'sku')->ignore($id)],
+            'barcode' => 'nullable|string|max:40',
+            'name' => ['required', 'string', 'max:80', Rule::unique('products')->where('spec', $request->input('spec'))->where('measure', $request->input('measure'))->ignore($id)],
+            'category' => 'required|string|max:40',
+            'spec' => 'required|string|max:80',
+            'measure' => 'required|string|max:12',
+            'active' => 'required|boolean',
+            'price' => 'nullable',
+            'tax_rate' => 'nullable|numeric|min:0|max:100|decimal:0,2',
+            'trace_required' => 'sometimes|boolean',
+            'expiry_required' => 'sometimes|boolean',
+            'remove_image' => 'nullable|boolean',
+            'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120|dimensions:max_width=4096,max_height=4096',
+        ]);
         $removeImage = $request->boolean('remove_image');
         $priceInput = isset($data['price']) ? trim((string) $data['price']) : '';
         $data['price_cents'] = $priceInput === '' ? null : Quantity::parse($priceInput);
-        unset($data['id'],$data['price'],$data['image'],$data['remove_image']);
-        $data['updated_at']=now();
+        $data['tax_rate_bp'] = isset($data['tax_rate']) && $data['tax_rate'] !== ''
+            ? Quantity::parse($data['tax_rate'])
+            : (int) SystemSettings::get('default_tax_rate_bp');
+        $data['barcode'] = isset($data['barcode']) && trim((string) $data['barcode']) !== ''
+            ? trim((string) $data['barcode'])
+            : null;
+        $data['expiry_required'] = $request->boolean('expiry_required');
+
+        unset($data['id'], $data['price'], $data['tax_rate'], $data['image'], $data['remove_image']);
+        $data['updated_at'] = now();
         $disk = Storage::disk('local');
         $path = null;
         if ($file = $request->file('image')) {
@@ -349,16 +541,16 @@ class SetupController
                 $product = DB::table('products')->lockForUpdate()->find($id);
                 abort_unless($product, 404);
                 if (($data['measure'] !== $product->measure || $data['spec'] !== $product->spec)
-                    && (DB::table('stock_movements')->where('product_id',$id)->lockForUpdate()->first()
-                        || DB::table('order_lines as l')->join('orders as o','o.id','=','l.order_id')
-                            ->where('l.product_id',$id)->where('o.status','submitted')->exists())) {
-                    throw ValidationException::withMessages(['measure'=>'已有库存流水或未完成订单，请新增商品以更换规格或单位。']);
+                    && (DB::table('stock_movements')->where('product_id', $id)->lockForUpdate()->first()
+                        || DB::table('order_lines as l')->join('orders as o', 'o.id', '=', 'l.order_id')
+                            ->where('l.product_id', $id)->where('o.status', 'submitted')->exists())) {
+                    throw ValidationException::withMessages(['measure' => '已有库存流水或未完成订单，请新增商品以更换规格或单位。']);
                 }
                 DB::table('products')->whereId($id)->update($data);
                 $oldPrice = $product->price_cents === null ? null : (int) $product->price_cents;
                 if ($oldPrice !== $data['price_cents']) {
-                    OperationLog::record($request->user()->id,'修改商品基础价',$product->name,
-                        ['原单价（分）'=>$oldPrice,'新单价（分）'=>$data['price_cents']]);
+                    OperationLog::record($request->user()->id, '修改商品基础价', $product->name,
+                        ['原单价（分）' => $oldPrice, '新单价（分）' => $data['price_cents']]);
                 }
                 return $product->image;
             }, 3);
@@ -371,6 +563,6 @@ class SetupController
             $disk->delete($previous);
         }
 
-        return back()->with('message','商品已保存。');
+        return back()->with('message', '商品已保存。');
     }
 }

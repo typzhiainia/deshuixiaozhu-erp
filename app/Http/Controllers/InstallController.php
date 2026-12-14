@@ -15,10 +15,11 @@ class InstallController
         $path = storage_path('framework/install.key');
         abort_unless(is_file($path) && !User::exists(), 404);
         if ($request->isMethod('get')) {
-            return response()->view('install')->header('Cache-Control', 'no-store');
+            return response()->view('install', ['presets' => \App\Services\SystemSettings::PRESETS])->header('Cache-Control', 'no-store');
         }
         $data = $request->validate([
             'install_code'=>'required|string|size:32',
+            'preset'=>['nullable', \Illuminate\Validation\Rule::in(array_keys(\App\Services\SystemSettings::PRESETS))],
             'username'=>['required','regex:/^[a-zA-Z0-9_-]{1,60}$/D'],
             'password'=>['required','string','confirmed',function ($key,$value,$fail) {
                 if (!is_string($value) || strlen($value)<10 || strlen($value)>72) $fail('密码须为 10 至 72 字节。');
@@ -32,9 +33,11 @@ class InstallController
                 throw ValidationException::withMessages(['install_code'=>'安装码无效或已过期，请在服务器重新生成。']);
             }
             DB::transaction(function () use ($data) {
+                $preset = $data['preset'] ?? 'general';
+                \App\Services\SystemSettings::applyPreset($preset);
                 $admin = User::create(['username'=>$data['username'],'password'=>$data['password'],
                     'name'=>'管理员','role'=>'admin','active'=>true]);
-                OperationLog::record($admin->id, '首次安装', '系统', []);
+                OperationLog::record($admin->id, '首次安装', '系统', ['行业预设' => $preset]);
             });
             unlink($path);
         } finally {

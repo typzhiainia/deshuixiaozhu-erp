@@ -163,11 +163,12 @@ class Supplier
         if ($request->boolean('template')) {
             $unitName = $unitId ? (string) DB::table('units')->where('id', $unitId)->value('name') : '';
             $today = now()->toDateString();
-            $rows = [['单位名称', '商品ID', '商品名称', '规格', '计量单位', '基础单价（元）', '生效日期', '合同单价（元）']];
+            $rows = [['单位名称', '商品ID', '商品编码(SKU)', '商品名称', '规格', '计量单位', '基础单价（元）', '生效日期', '合同单价（元）']];
             foreach (ProductOrder::apply(DB::table('products')->where('active', true))->get() as $p) {
                 $rows[] = [
                     $unitName,
                     (int) $p->id,
+                    $p->sku ?? '',
                     $p->name,
                     $p->spec,
                     $p->measure,
@@ -178,8 +179,8 @@ class Supplier
             }
             $guide = [
                 ['字段', '说明'],
-                ['单位名称', '需与基础设置中的采购单位名称完全一致；若导入表单已选默认单位，此列可留空。'],
-                ['商品ID / 商品名称', '优先按商品ID匹配；未填商品ID时按「商品名称 + 规格 + 计量单位」匹配。'],
+                ['单位名称', '需与基础设置中的客户单位名称完全一致；若导入表单已选默认单位，此列可留空。'],
+                ['商品ID / 商品编码(SKU) / 商品名称', '优先按商品ID或商品编码(SKU)匹配；均未填时按「商品名称 + 规格 + 计量单位」匹配。'],
                 ['生效日期', '格式 YYYY-MM-DD（如 2026-12-14）；若导入表单已填默认生效日期，此列可留空。'],
                 ['合同单价（元）', '仅导入填写了合同单价的行，留空的行将被自动跳过。'],
             ];
@@ -187,17 +188,17 @@ class Supplier
                 ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])->deleteFileAfterSend();
         }
 
-        $rows = [['单位名称', '商品ID', '商品名称', '规格', '计量单位', '生效日期', '合同单价（元）']];
+        $rows = [['单位名称', '商品ID', '商品编码(SKU)', '商品名称', '规格', '计量单位', '生效日期', '合同单价（元）']];
         $records = DB::table('contract_prices as c')
             ->join('units as u', 'u.id', '=', 'c.unit_id')
             ->join('products as p', 'p.id', '=', 'c.product_id')
             ->when($unitId, fn ($q) => $q->where('c.unit_id', $unitId))
             ->orderBy('u.name')->orderBy('p.name')->orderByDesc('c.effective_on')
-            ->select('u.name as unit_name', 'p.id as product_id', 'p.name as product_name', 'p.spec', 'p.measure', 'c.effective_on', 'c.price_cents')
+            ->select('u.name as unit_name', 'p.id as product_id', 'p.sku', 'p.name as product_name', 'p.spec', 'p.measure', 'c.effective_on', 'c.price_cents')
             ->cursor();
         foreach ($records as $r) {
             $rows[] = [
-                $r->unit_name, (int) $r->product_id, $r->product_name, $r->spec, $r->measure,
+                $r->unit_name, (int) $r->product_id, $r->sku ?? '', $r->product_name, $r->spec, $r->measure,
                 $r->effective_on, $r->price_cents / 100,
             ];
         }
@@ -234,10 +235,11 @@ class Supplier
         }
 
         $aliases = [
-            'unit' => ['单位名称', '采购单位', '单位'],
+            'unit' => ['单位名称', '采购单位', '客户单位', '单位'],
             'product_id' => ['商品ID', 'ID'],
+            'sku' => ['商品编码(SKU)', '商品编码（SKU）', '商品编码', 'SKU', '货号'],
             'name' => ['商品名称', '商品', '名称'],
-            'spec' => ['规格'],
+            'spec' => ['规格', '型号规格'],
             'measure' => ['计量单位', '计量'],
             'effective_on' => ['生效日期', '生效日'],
             'price' => ['合同单价（元）', '合同单价(元)', '合同价', '单价（元）', '单价(元)', '单价'],
@@ -254,16 +256,17 @@ class Supplier
         if (!isset($columns['price'])) {
             throw ValidationException::withMessages(['file' => '表头缺少「合同单价（元）」列，可先下载导入模板。']);
         }
-        if (!isset($columns['product_id']) && !isset($columns['name'])) {
-            throw ValidationException::withMessages(['file' => '表头需包含「商品ID」或「商品名称」列。']);
+        if (!isset($columns['product_id']) && !isset($columns['sku']) && !isset($columns['name'])) {
+            throw ValidationException::withMessages(['file' => '表头需包含「商品ID」、「商品编码(SKU)」或「商品名称」列。']);
         }
 
         $unitsByName = DB::table('units')->get(['id', 'name'])->keyBy('name');
         $defaultUnit = !empty($data['unit_id']) ? DB::table('units')->find($data['unit_id']) : null;
         $defaultDate = $data['effective_on'] ?? null;
 
-        $products = DB::table('products')->get(['id', 'name', 'spec', 'measure']);
+        $products = DB::table('products')->get(['id', 'sku', 'name', 'spec', 'measure']);
         $productsById = $products->keyBy('id');
+        $productsBySku = $products->filter(fn ($p) => !empty($p->sku))->keyBy('sku');
         $productsByTuple = [];
         $productsByName = [];
         foreach ($products as $p) {
@@ -316,17 +319,24 @@ class Supplier
             }
 
             $pidText = $read('product_id');
+            $skuText = $read('sku');
             if ($pidText !== '') {
                 if (!ctype_digit($pidText) || !$productsById->has((int) $pidText)) {
                     throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：商品ID #{$pidText} 不存在。"]);
                 }
                 $productId = (int) $pidText;
+            } elseif ($skuText !== '') {
+                $skuMatch = $productsBySku->get($skuText);
+                if (!$skuMatch) {
+                    throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：商品编码(SKU)“{$skuText}”不存在。"]);
+                }
+                $productId = (int) $skuMatch->id;
             } else {
                 $pName = $read('name');
                 $pSpec = $read('spec');
                 $pMeasure = $read('measure');
                 if ($pName === '') {
-                    throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：请填写商品ID或商品名称。"]);
+                    throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：请填写商品ID、商品编码(SKU)或商品名称。"]);
                 }
                 if ($pSpec !== '' && $pMeasure !== '') {
                     $tuple = json_encode([$pName, $pSpec, $pMeasure], JSON_UNESCAPED_UNICODE);
@@ -338,7 +348,7 @@ class Supplier
                 } else {
                     $candidates = $productsByName[$pName] ?? [];
                     if (count($candidates) !== 1) {
-                        throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：商品“{$pName}”不存在或存在多个规格，请填写商品ID或完整规格与计量单位。"]);
+                        throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：商品“{$pName}”不存在或存在多个规格，请填写商品ID/SKU或完整规格与计量单位。"]);
                     }
                     $productId = (int) $candidates[0]->id;
                 }
@@ -390,11 +400,12 @@ class Supplier
     {
         $data = $request->validate([
             'line_id' => 'required|integer', 'lot' => 'required|string|max:80',
-            'quantity' => 'required', 'expires_on' => 'required|date_format:Y-m-d',
+            'quantity' => 'required', 'expires_on' => 'nullable|date_format:Y-m-d',
             'pdf' => 'nullable|file|mimes:pdf|max:10240',
         ]);
         $qty = Quantity::parse($data['quantity']);
         if (!$qty) throw ValidationException::withMessages(['quantity' => '批次数量须大于零。']);
+        $expiresOn = !empty($data['expires_on']) ? $data['expires_on'] : null;
         $path = null;
         $disk = Storage::disk('local');
         if ($request->hasFile('pdf')) {
@@ -402,15 +413,18 @@ class Supplier
             if (!$path) throw ValidationException::withMessages(['pdf' => '凭证保存失败。']);
         }
         try {
-            DB::transaction(function () use ($request, $id, $data, $qty, $path) {
+            DB::transaction(function () use ($request, $id, $data, $qty, $expiresOn, $path) {
                 $order = $this->editableOrder($request, $id);
                 $line = DB::table('order_lines')->where('order_id', $id)->where('requested', '>', 0)->find($data['line_id']);
                 abort_unless($line, 404);
-                if ($data['expires_on'] < $order->delivery_date) {
+                if (!empty($line->expiry_required) && $expiresOn === null) {
+                    throw ValidationException::withMessages(['expires_on' => $line->name.'启用了效期管理，请填写有效期至。']);
+                }
+                if ($expiresOn !== null && $expiresOn < $order->delivery_date) {
                     throw ValidationException::withMessages(['expires_on' => '有效期不得早于送货日期。']);
                 }
                 $record = ['order_line_id' => $line->id, 'lot' => $data['lot'], 'quantity' => $qty,
-                    'expires_on' => $data['expires_on'], 'document_path' => $path];
+                    'expires_on' => $expiresOn, 'document_path' => $path];
                 $batch = DB::table('delivery_batches')->insertGetId($record);
                 OperationLog::record($request->user()->id, '登记配送批次', '批次 #'.$batch, $record);
             }, 3);

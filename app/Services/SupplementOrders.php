@@ -39,6 +39,7 @@ class SupplementOrders
             $number = 'BS'.now()->format('ymd').strtoupper(Str::random(12));
             $childId = DB::table('orders')->insertGetId([
                 'source_order_id' => $source->id, 'assigned_driver_id' => $source->assigned_driver_id,
+                'fulfillment_method' => $source->fulfillment_method ?? 'delivery',
                 'unit_id' => $source->unit_id, 'user_id' => $source->user_id, 'number' => $number,
                 'submit_token' => (string) Str::uuid(), 'billing_entity_id' => $source->billing_entity_id,
                 'delivery_date' => $day, 'cutoff_at' => Schedule::cutoff($day),
@@ -60,8 +61,9 @@ class SupplementOrders
             if (isset($remaining[$line->product_id])) {
                 DB::table('order_lines')->updateOrInsert(['order_id' => $childId, 'product_id' => $line->product_id], [
                     'requested' => $remaining[$line->product_id], 'price_cents' => $line->price_cents,
+                    'sku' => $line->sku ?? null, 'tax_rate_bp' => (int) ($line->tax_rate_bp ?? 0),
                     'name' => $line->name, 'spec' => $line->spec, 'measure' => $line->measure,
-                    'trace_required' => $line->trace_required,
+                    'trace_required' => $line->trace_required, 'expiry_required' => (bool) ($line->expiry_required ?? false),
                 ]);
             }
         }

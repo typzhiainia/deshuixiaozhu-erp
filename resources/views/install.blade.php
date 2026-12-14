@@ -15,6 +15,11 @@ form,label{display:grid;gap:8px}form{gap:16px;margin-top:20px}input,button{min-h
 @if($errors->any())<p role="alert">{{ $errors->first() }}</p>@endif
 <form method="post" action="/install">@csrf
 <label>安装码<input name="install_code" type="password" autocomplete="one-time-code" required minlength="32" maxlength="32"></label>
+<label>适用行业模板<select name="preset" style="min-height:46px;width:100%;font-size:16px">
+@foreach(($presets ?? \App\Services\SystemSettings::PRESETS) as $key => $meta)
+    <option value="{{ $key }}" @selected(old('preset', 'general') === $key)>{{ $meta['label'] }}</option>
+@endforeach
+</select></label>
 <label>管理员账号<input name="username" autocomplete="username" value="{{ old('username','admin') }}" pattern="[a-zA-Z0-9_\-]{1,60}" required></label>
 <label>密码<input type="password" name="password" autocomplete="new-password" placeholder="10 至 72 字节" required></label>
 <label>确认密码<input type="password" name="password_confirmation" autocomplete="new-password" required></label>

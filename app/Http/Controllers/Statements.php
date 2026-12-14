@@ -4,10 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Services\Billing;
 use App\Services\OperationLog;
+use App\Services\Pricing;
 use App\Services\Workbook;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -21,6 +23,7 @@ class Statements
         [$rows, $amount, $pending] = $statement
             ? [json_decode($statement->snapshot, true, flags: JSON_THROW_ON_ERROR), (int) $statement->amount_cents, false]
             : $this->details($orders);
+        [$netAmount, $taxAmount] = $this->summarizeTax($rows, $amount);
         $receipts = $statement ? DB::table('receipts')->where('period', $period)
             ->where(function ($query) use ($statement, $subject) {
                 $query->where('statement_id', $statement->id);
@@ -29,7 +32,7 @@ class Statements
                 }
             })->latest('id')->get() : collect();
         $paid = $receipts->whereNull('voided_at')->sum('amount_cents');
-        return view('portal', compact('receipts', 'paid', 'subject', 'period', 'name', 'statement', 'rows', 'amount', 'pending') + ['page' => 'statement']);
+        return view('portal', compact('receipts', 'paid', 'subject', 'period', 'name', 'statement', 'rows', 'amount', 'netAmount', 'taxAmount', 'pending') + ['page' => 'statement']);
     }
 
     public function export(Request $request, string $subject)
@@ -39,14 +42,38 @@ class Statements
         [$rows, $amount, $pending] = $statement
             ? [json_decode($statement->snapshot, true, flags: JSON_THROW_ON_ERROR), (int) $statement->amount_cents, false]
             : $this->details($orders);
-        $detail = [['送货日期','单位','收货点','订单号','商品','规格','计量单位','实送量','单价（元）','金额（元）']];
+        [$netAmount, $taxAmount] = $this->summarizeTax($rows, $amount);
+
+        $detail = [['交付日期', '单位', '收货点', '订单号', '商品编码', '商品', '规格', '计量单位', '实送量', '含税单价（元）', '税率', '含税金额（元）', '不含税金额（元）', '税额（元）']];
         foreach ($rows as $row) {
-            $detail[] = [$row['day'], $row['unit'], $row['site'], $row['number'], $row['name'], $row['spec'], $row['measure'],
-                $row['quantity'] === null ? '待登记' : $row['quantity'] / 100, $row['price'] === null ? '待定价' : $row['price'] / 100,
-                $row['amount'] === null ? '待定价' : $row['amount'] / 100];
+            $taxBp = (int) ($row['tax_rate_bp'] ?? 0);
+            $gross = $row['amount'] ?? null;
+            [$net, $tax] = $gross === null ? [null, null] : Billing::splitTax((int) $gross, $taxBp);
+            $detail[] = [
+                $row['day'],
+                $row['unit'],
+                $row['site'],
+                $row['number'],
+                $row['sku'] ?? '',
+                $row['name'],
+                $row['spec'],
+                $row['measure'],
+                $row['quantity'] === null ? '待登记' : $row['quantity'] / 100,
+                $row['price'] === null ? '待定价' : $row['price'] / 100,
+                Pricing::formatTaxRate($taxBp),
+                $gross === null ? '待定价' : $gross / 100,
+                $net === null ? '待定价' : $net / 100,
+                $tax === null ? '待定价' : $tax / 100,
+            ];
         }
-        $summary = [['结算主体', $name], ['账期', $period], ['状态', $statement ? ($statement->invoice_path ? '已开票' : '已确认') : '待核对'],
-            [$pending ? '已计价部分（元）' : '应收合计（元）', $amount / 100]];
+        $summary = [
+            ['结算主体', $name],
+            ['账期', $period],
+            ['状态', $statement ? ($statement->invoice_path ? '已开票' : '已确认') : '待核对'],
+            [$pending ? '已计价含税部分（元）' : '应收含税合计（元）', $amount / 100],
+            ['不含税合计（元）', $netAmount / 100],
+            ['税额合计（元）', $taxAmount / 100],
+        ];
         return response()->download(Workbook::make(['对账汇总' => $summary, '实送明细' => $detail]),
             '月度对账单-'.$period.'.xlsx')->deleteFileAfterSend();
     }
@@ -66,7 +93,7 @@ class Statements
             $lines = DB::table('order_lines')->whereIn('order_id', $eligible->pluck('id'))->where('requested', '>', 0)
                 ->get(['id', 'actual', 'trace_required']);
             $batchTotals = DB::table('delivery_batches')->whereIn('order_line_id', $lines->pluck('id'))
-                ->groupBy('order_line_id')->selectRaw('order_line_id, SUM(quantity) AS total')->pluck('total','order_line_id');
+                ->groupBy('order_line_id')->selectRaw('order_line_id, SUM(quantity) AS total')->pluck('total', 'order_line_id');
             foreach ($lines as $line) {
                 if (($line->trace_required || $batchTotals->has($line->id)) && (int) ($batchTotals[$line->id] ?? 0) !== (int) $line->actual) {
                     throw ValidationException::withMessages(['period' => '存在批次数量与实送数量不一致的订单，请先核对。']);
@@ -166,11 +193,19 @@ class Statements
 
     private function details($orders): array
     {
+        $hasTaxCols = Schema::hasColumn('order_lines', 'tax_rate_bp');
+        $columns = [
+            'orders.delivery_date', 'orders.unit_name', 'orders.delivery_site_name', 'orders.number',
+            'l.name', 'l.spec', 'l.measure', 'l.actual', 'l.price_cents',
+        ];
+        if ($hasTaxCols) {
+            $columns[] = 'l.sku';
+            $columns[] = 'l.tax_rate_bp';
+        }
         $lines = (clone $orders)->where('orders.status', 'delivered')
             ->join('order_lines as l', 'l.order_id', '=', 'orders.id')
             ->where('l.requested', '>', 0)->orderBy('orders.delivery_date')->orderBy('orders.id')->orderBy('l.id')
-            ->get(['orders.delivery_date','orders.unit_name','orders.delivery_site_name','orders.number',
-                'l.name','l.spec','l.measure','l.actual','l.price_cents']);
+            ->get($columns);
         $rows = [];
         $total = 0;
         $pending = false;
@@ -179,11 +214,34 @@ class Statements
             $pending = $pending || $amount === null;
             $total += $amount ?? 0;
             $rows[] = [
-                'day' => $line->delivery_date, 'unit' => $line->unit_name, 'site' => $line->delivery_site_name ?? '',
-                'number' => $line->number, 'name' => $line->name, 'spec' => $line->spec, 'measure' => $line->measure,
-                'quantity' => $line->actual, 'price' => $line->price_cents, 'amount' => $amount,
+                'day' => $line->delivery_date,
+                'unit' => $line->unit_name,
+                'site' => $line->delivery_site_name ?? '',
+                'number' => $line->number,
+                'sku' => $line->sku ?? '',
+                'name' => $line->name,
+                'spec' => $line->spec,
+                'measure' => $line->measure,
+                'quantity' => $line->actual,
+                'price' => $line->price_cents,
+                'tax_rate_bp' => (int) ($line->tax_rate_bp ?? 0),
+                'amount' => $amount,
             ];
         }
         return [$rows, $total, $pending];
+    }
+
+    private function summarizeTax(array $rows, int $grossTotal): array
+    {
+        if (!$rows) {
+            return [$grossTotal, 0];
+        }
+        $tax = 0;
+        foreach ($rows as $row) {
+            if (($row['amount'] ?? null) === null) continue;
+            [, $lineTax] = Billing::splitTax((int) $row['amount'], (int) ($row['tax_rate_bp'] ?? 0));
+            $tax += $lineTax;
+        }
+        return [$grossTotal - $tax, $tax];
     }
 }
