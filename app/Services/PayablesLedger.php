@@ -130,14 +130,14 @@ class PayablesLedger
             ->where('o.status', 'delivered')
             ->where('o.delivery_date', '<=', $asOf->toDateString())
             ->where('l.requested', '>', 0)
-            ->select('o.id', 'o.unit_id', 'o.billing_entity_id', 'o.delivery_date', 'l.price_cents', 'l.actual')
+            ->select('o.id', 'l.id as line_id', 'o.unit_id', 'o.billing_entity_id', 'o.delivery_date', 'l.price_cents', 'l.actual')
             ->cursor();
         foreach ($arLines as $line) {
             $key = $line->billing_entity_id ? 'entity-'.$line->billing_entity_id : 'unit-'.$line->unit_id;
             if (!isset($arMeta[$key])) continue;
             $amt = Billing::line($line->price_cents, $line->actual);
             if ($amt === null) {
-                $arPending[$key][$line->id] = true;
+                $arPending[$key][$line->line_id] = true;
                 continue;
             }
             $period = substr($line->delivery_date, 0, 7);
