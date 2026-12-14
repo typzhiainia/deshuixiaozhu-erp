@@ -29,6 +29,7 @@ INSERT INTO receipts VALUES (1,1,NULL,'2026-12',100,NULL,'',''),(2,NULL,1,'2026-
 (3,NULL,2,'2026-12',300,NULL,'',''),(4,NULL,2,'2026-12',300,'void','',''),(5,1,NULL,'2026-11',100,NULL,'','');
 SQL);
 $request = Request::create('/admin/accounts?period=2026-12');
+$request->setUserResolver(fn () => new \App\Models\User(['role' => 'admin']));
 $data = (new Accounts)->index($request)->getData();
 if ($data['ledger']['totals'] !== ['due'=>802,'paid'=>650,'open'=>200,'over'=>48,'pending'=>1]) {
     throw new RuntimeException(json_encode($data['ledger']));

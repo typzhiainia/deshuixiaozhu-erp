@@ -276,7 +276,11 @@ try {
     ]));
     $analytics = BusinessAnalytics::report('2026-12');
     $discountAlert = collect($analytics['invertedPrices'])->first(fn ($a) => $a['product_id'] === (int) $clamp->id && str_contains($a['scope'], '折扣价'));
-    checkUniv($discountAlert !== null && $discountAlert['sell_cents'] === 17000 && $discountAlert['avg_cost_cents'] === 18000, 'Discount price inversion alert missing');
+    // 85 折后含税 170.00 元，还原为不含税 150.44 元（17000 − 1956 税）后与不含税均价 180.00 元比较，仍然倒挂。
+    checkUniv($discountAlert !== null && $discountAlert['sell_cents'] === 15044 && $discountAlert['avg_cost_cents'] === 18000, 'Discount price inversion alert missing');
+    // 基础价含税 200.00 元，还原为不含税 176.99 元后已低于均价 180.00 元，必须同样报出倒挂（此前按含税价比较会漏报）。
+    $baseAlert = collect($analytics['invertedPrices'])->first(fn ($a) => $a['product_id'] === (int) $clamp->id && $a['scope'] === '基础售价');
+    checkUniv($baseAlert !== null && $baseAlert['sell_cents'] === 17699, 'Base price inversion alert missing after tax normalisation');
 
     echo "Universal V1.3 OK\n";
 } finally {
