@@ -89,8 +89,18 @@ class Statements
         DB::transaction(function () use ($request, $id, $data) {
             $statement = DB::table('statements')->lockForUpdate()->find($id);
             abort_unless($statement, 404);
-            if ($statement->invoice_path || DB::table('receipts')->where('statement_id', $id)->exists()) {
-                throw ValidationException::withMessages(['reason' => '已有发票或收款记录的对账单无法重新打开。']);
+            $hasActiveReceipts = DB::table('receipts')
+                ->whereNull('voided_at')
+                ->where(function ($query) use ($statement) {
+                    $query->where('statement_id', $statement->id);
+                    if (str_starts_with($statement->subject, 'unit-')) {
+                        $query->orWhere(fn ($q) => $q->whereNull('statement_id')
+                            ->where('period', $statement->period)
+                            ->where('unit_id', substr($statement->subject, 5)));
+                    }
+                })->exists();
+            if ($statement->invoice_path || $hasActiveReceipts) {
+                throw ValidationException::withMessages(['reason' => '已有发票或有效收款记录的对账单无法重新打开。']);
             }
             DB::table('orders')->where('statement_id', $id)->update(['statement_id' => null]);
             DB::table('statements')->whereId($id)->delete();

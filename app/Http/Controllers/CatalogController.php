@@ -23,8 +23,15 @@ class CatalogController
         $unit = DB::table('units')->find($user->unit_id);
         abort_unless($unit, 403);
         $collection = $data['view'] ?? 'all';
-        $products = ProductOrder::apply(DB::table('products')->where('active', true)->whereNotNull('price_cents'))
-            ->get(['id','name','category','spec','measure','image']);
+        $pricedProductIds = DB::table('contract_prices')
+            ->where('unit_id', $unit->id)
+            ->where('effective_on', '<=', Schedule::firstDay())
+            ->select('product_id');
+        $products = ProductOrder::apply(
+            DB::table('products')->where('active', true)->where(function ($q) use ($pricedProductIds) {
+                $q->whereNotNull('price_cents')->orWhereIn('id', $pricedProductIds);
+            })
+        )->get(['id','name','category','spec','measure','image']);
         $favorites = DB::table('product_favorites')->where('user_id', $user->id)->pluck('product_id')->flip();
         $frequencies = DB::table('order_lines as l')->join('orders as o', 'o.id', '=', 'l.order_id')
             ->where('o.unit_id', $unit->id)->where('o.status', '!=', 'cancelled')->where('l.requested', '>', 0)
@@ -47,7 +54,7 @@ class CatalogController
 
         $sites = DB::table('delivery_sites')->where('unit_id', $unit->id)->where('active', true)->orderBy('name')->get();
         $latestOrder = DB::table('orders')->where('unit_id', $unit->id)
-            ->whereIn('status', ['submitted', 'dispatching', 'delivered'])
+            ->whereIn('status', ['submitted', 'delivered'])
             ->orderByDesc('id')->first();
         return view('portal', compact('unit', 'products', 'quantities', 'repeat', 'sites', 'favorites',
             'frequencies', 'collection', 'plan', 'editingPlan', 'suggestedDate', 'latestOrder') + ['page' => 'catalog']);

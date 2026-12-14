@@ -24,11 +24,11 @@ class Workspace
 
         if ($user->canFulfill()) {
             $pending = OrderRecords::visibleTo($user)->where('status', 'submitted')->count();
-            $label = '待配送订单';
+            $label = '待完成配送';
         } elseif ($user->role === 'buyer') {
             $pending = DB::table('orders')
                 ->where('unit_id', $user->unit_id)
-                ->whereIn('status', ['submitted', 'dispatching'])
+                ->where('status', 'submitted')
                 ->count();
             $label = '进行中的订单';
         } else {

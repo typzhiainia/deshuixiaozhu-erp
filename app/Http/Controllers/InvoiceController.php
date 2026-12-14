@@ -12,11 +12,21 @@ class InvoiceController
     {
         $query = DB::table('statements')->whereNotNull('invoice_path');
         if ($request->user()->role === 'unit_finance') {
-            $unit = DB::table('units')->find($request->user()->unit_id);
-            $subjects = array_values(array_filter([
-                'unit-'.$request->user()->unit_id,
-                $unit?->billing_entity_id ? 'entity-'.$unit->billing_entity_id : null,
-            ]));
+            $unitId = $request->user()->unit_id;
+            $unit = DB::table('units')->find($unitId);
+            $entityIds = DB::table('orders')
+                ->where('unit_id', $unitId)
+                ->whereNotNull('billing_entity_id')
+                ->distinct()
+                ->pluck('billing_entity_id')
+                ->all();
+            if ($unit?->billing_entity_id) {
+                $entityIds[] = $unit->billing_entity_id;
+            }
+            $subjects = ['unit-'.$unitId];
+            foreach (array_unique($entityIds) as $eid) {
+                $subjects[] = 'entity-'.$eid;
+            }
             $query->whereIn('subject', $subjects);
         }
         return $query;

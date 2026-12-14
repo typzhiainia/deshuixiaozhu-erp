@@ -99,4 +99,63 @@ try {
 } catch (ValidationException $e) {
     checkOrder(str_contains($e->getMessage(),'对账'), 'Unexpected order rejection');
 }
+
+// Reopen lock test: direct unit receipt blocks reopen, voiding it allows reopen.
+$directReceiptId = DB::table('receipts')->insertGetId([
+    'unit_id' => 1, 'statement_id' => null, 'user_id' => $admin->id, 'period' => '2026-12',
+    'amount_cents' => 1000, 'token' => (string) Str::uuid(), 'note' => '直接收款', 'created_at' => now(),
+]);
+$statementId = DB::table('statements')->where(['subject' => 'unit-1', 'period' => '2026-12'])->value('id');
+try {
+    $finance->reopen(orderRequest($admin, ['reason' => '重开测试']), $statementId);
+    throw new RuntimeException('Reopened statement with active direct unit receipt');
+} catch (ValidationException $e) {
+    checkOrder(isset($e->errors()['reason']), 'Expected reopen block for direct receipt');
+}
+(new App\Http\Controllers\Accounts())->voidReceipt(orderRequest($admin, ['reason' => '作废测试']), $directReceiptId);
+$finance->reopen(orderRequest($admin, ['reason' => '作废后重开']), $statementId);
+checkOrder(DB::table('statements')->whereId($statementId)->doesntExist(), 'Voided receipt should not block reopen');
+// Restore statement lock for downstream tests/inventory.php expectations.
+$finance->confirm($period, 'unit-1');
+
+// Cancelled supplement reactivation updates stale delivery_date & cutoff_at.
+$buyerB = User::where('username', 'demo-b')->firstOrFail();
+Carbon::setTestNow('2026-12-01 09:00:00');
+$supTok = (string) Str::uuid();
+$orders->submit(orderRequest($buyerB, ['token' => $supTok, 'delivery_date' => '2026-12-02', 'items' => [1 => '5']]));
+$srcOrder = DB::table('orders')->where('submit_token', $supTok)->sole();
+$srcLine = DB::table('order_lines')->where('order_id', $srcOrder->id)->sole();
+Carbon::setTestNow('2026-12-02 09:00:00');
+$delivery->deliver(orderRequest($admin, ['version' => 1, 'items' => [$srcLine->id => '3'], 'shortages' => [$srcLine->id => 'resend']]), $srcOrder->id);
+$supChild = DB::table('orders')->where('source_order_id', $srcOrder->id)->sole();
+checkOrder($supChild->delivery_date === '2026-12-03', 'Initial supplement date mismatch');
+// Cancel supplement by changing shortage action to close.
+$delivery->deliver(orderRequest($admin, ['version' => 2, 'reason' => '暂不补送', 'items' => [$srcLine->id => '3'], 'shortages' => [$srcLine->id => 'close']]), $srcOrder->id);
+checkOrder(DB::table('orders')->find($supChild->id)->status === 'cancelled', 'Supplement not cancelled');
+// Days later, reactivate supplement and verify delivery_date advances past today.
+Carbon::setTestNow('2026-12-10 09:00:00');
+$delivery->deliver(orderRequest($admin, ['version' => 3, 'reason' => '恢复补送', 'items' => [$srcLine->id => '3'], 'shortages' => [$srcLine->id => 'resend']]), $srcOrder->id);
+$reactivated = DB::table('orders')->find($supChild->id);
+checkOrder($reactivated->status === 'submitted' && $reactivated->delivery_date === '2026-12-11', 'Reactivated supplement kept stale delivery_date: '.$reactivated->delivery_date);
+// Clean up buyerB test orders & logs so downstream tests/inventory.php sees clean December stats.
+$delivery->deliver(orderRequest($admin, ['version' => 4, 'reason' => '结清测试单', 'items' => [$srcLine->id => '0'], 'shortages' => [$srcLine->id => 'close']]), $srcOrder->id);
+
+// Contract-only product (null base price_cents) is visible & savable in buyer catalog and purchase plans.
+$customPid = DB::table('products')->insertGetId([
+    'name' => '定制专供粉', 'category' => '面粉', 'spec' => '25kg 袋装', 'measure' => '袋',
+    'price_cents' => null, 'active' => true, 'trace_required' => false, 'created_at' => now(), 'updated_at' => now(),
+]);
+DB::table('contract_prices')->insert([
+    'unit_id' => $buyerB->unit_id, 'product_id' => $customPid, 'effective_on' => '2026-12-01', 'price_cents' => 9800,
+]);
+$catData = (new App\Http\Controllers\CatalogController())->catalog(orderRequest($buyerB, []))->getData();
+checkOrder($catData['products']->contains('id', $customPid), 'Contract-priced product hidden from buyer catalog');
+(new App\Http\Controllers\PurchasePlanController())->save(orderRequest($buyerB, [
+    'plan_name' => '专供计划', 'items' => [$customPid => '2'],
+]));
+checkOrder(DB::table('purchase_plans')->where(['unit_id' => $buyerB->unit_id, 'name' => '专供计划'])->exists(), 'Contract-priced product rejected in purchase plan');
+DB::table('purchase_plans')->where('unit_id', $buyerB->unit_id)->delete();
+DB::table('contract_prices')->where('product_id', $customPid)->delete();
+DB::table('products')->whereId($customPid)->delete();
+
 echo "Audit, access and statement locks OK\n";

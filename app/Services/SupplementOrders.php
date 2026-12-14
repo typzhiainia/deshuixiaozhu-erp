@@ -26,7 +26,8 @@ class SupplementOrders
             throw ValidationException::withMessages(['shortages' => '补送单已开始处理，原单更正不能改变已安排的补送数量。']);
         }
 
-        $day = $child->delivery_date ?? Carbon::parse(max($source->delivery_date, today()->toDateString()))->addDay()->toDateString();
+        $reuseDate = $child && $child->status !== 'cancelled';
+        $day = $reuseDate ? $child->delivery_date : Carbon::parse(max($source->delivery_date, today()->toDateString()))->addDay()->toDateString();
         $subject = $source->billing_entity_id ? 'entity-'.$source->billing_entity_id : 'unit-'.$source->unit_id;
         DB::table($source->billing_entity_id ? 'billing_entities' : 'units')->lockForUpdate()
             ->find($source->billing_entity_id ?: $source->unit_id);
@@ -50,6 +51,7 @@ class SupplementOrders
             $number = $child->number;
             DB::table('orders')->whereId($childId)->update([
                 'status' => $remaining ? 'submitted' : 'cancelled', 'version' => $child->version + 1, 'updated_at' => now(),
+                'delivery_date' => $day, 'cutoff_at' => Schedule::cutoff($day),
             ]);
             DB::table('order_lines')->where('order_id', $childId)->whereNotIn('product_id', array_keys($remaining))->update(['requested' => 0]);
         }

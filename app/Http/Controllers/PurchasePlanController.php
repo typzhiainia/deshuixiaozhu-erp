@@ -30,13 +30,19 @@ class PurchasePlanController
             'weekday' => 'nullable|integer|between:1,7',
         ]);
         $items = array_filter(Quantity::fromRequest($request));
-        $available = DB::table('products')->where('active', true)->whereNotNull('price_cents')
+        $unitId = $request->user()->unit_id;
+        $pricedProductIds = DB::table('contract_prices')
+            ->where('unit_id', $unitId)
+            ->where('effective_on', '<=', Schedule::firstDay())
+            ->select('product_id');
+        $available = DB::table('products')->where('active', true)
+            ->where(function ($q) use ($pricedProductIds) {
+                $q->whereNotNull('price_cents')->orWhereIn('id', $pricedProductIds);
+            })
             ->whereIn('id', array_keys($items))->count();
         if (!$items || $available !== count($items)) {
             throw ValidationException::withMessages(['items' => '请为计划选择至少一种当前可订的商品。']);
         }
-
-        $unitId = $request->user()->unit_id;
         $values = [
             'name' => $data['plan_name'], 'weekday' => $data['weekday'] ?? null,
             'items' => json_encode($items, JSON_THROW_ON_ERROR), 'updated_at' => now(),

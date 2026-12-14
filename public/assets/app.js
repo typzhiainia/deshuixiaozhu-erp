@@ -601,7 +601,7 @@ if (productModal) {
         const measure = input.dataset.measure || '';
         const title = input.dataset.item || '';
         productModal.querySelector('[data-modal-title]').textContent = title;
-        productModal.querySelector('[data-modal-subtitle]').textContent = (card.dataset.productCategory || '') + ' · ' + (card.dataset.product || '').split(' ').pop();
+        productModal.querySelector('[data-modal-subtitle]').textContent = (card.dataset.productCategory || '') + ' · ' + (card.dataset.productSpec || '');
         if (input.dataset.image) {
             modalImage.src = input.dataset.image;
             modalImage.hidden = false;

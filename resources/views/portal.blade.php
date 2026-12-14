@@ -133,7 +133,7 @@ $isActive=function(string $path,array $options)use($page,$admin){
 <div class="pop-body">
 <h2>通知</h2>
 @if($workspace['pending'])
-<a class="pop-item" href="{{ $admin?'/admin/deliveries?status=submitted':'/orders?status=dispatching' }}"><strong>{{ $workspace['pending'] }}</strong><span>{{ $workspace['pendingLabel'] }}</span></a>
+<a class="pop-item" href="{{ $admin?'/admin/deliveries':'/orders' }}"><strong>{{ $workspace['pending'] }}</strong><span>{{ $workspace['pendingLabel'] }}</span></a>
 @else
 <p class="pop-empty">暂无待办。</p>
 @endif

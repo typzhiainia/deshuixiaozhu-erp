@@ -30,7 +30,7 @@
             <label>发票 PDF<input name="pdf" type="file" accept="application/pdf" required></label>
             <div><button class="primary">关联发票</button></div>
         </form>
-        @if($receipts->isEmpty())
+        @if($receipts->whereNull('voided_at')->isEmpty())
         <hr>
         <form method="post" action="/admin/statements/{{ $statement->id }}/reopen" class="filter">@csrf
             <label>重新打开原因<input name="reason" maxlength="200" required></label>

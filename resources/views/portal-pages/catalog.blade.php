@@ -69,7 +69,7 @@ $defaultCategoryIcon = '<path d="M4.5 8.5 12 3.5l7.5 5v11a1 1 0 0 1-1 1h-13a1 1 
 </div>
 <div class="catalog-grid">
 @forelse($products as $p)
-<article class="produce" data-frequency="{{ $frequencies->get($p->id,0) }}" data-product-id="{{ $p->id }}" @if(!$visibleProducts->has($loop->index)) hidden @endif data-product-category="{{ $p->category }}" data-product="{{ $p->name.' '.$p->category.' '.$p->spec }}">
+<article class="produce" data-frequency="{{ $frequencies->get($p->id,0) }}" data-product-id="{{ $p->id }}" @if(!$visibleProducts->has($loop->index)) hidden @endif data-product-category="{{ $p->category }}" data-product-spec="{{ $p->spec }}" data-product="{{ $p->name.' '.$p->category.' '.$p->spec }}">
 <div class="produce-image" data-product-detail="{{ $p->id }}">
 @if($p->image)<img src="{{ str_starts_with($p->image, 'product-images/') ? '/'.$p->image : '/assets/produce/'.$p->image.'.webp' }}" alt="" loading="lazy">@else<span aria-hidden="true">{{ mb_substr($p->name,0,1) }}</span>@endif
 @if($frequencies->get($p->id,0))<span class="produce-badge">常购 {{ $frequencies->get($p->id,0) }} 次</span>@endif
@@ -125,7 +125,7 @@ $defaultCategoryIcon = '<path d="M4.5 8.5 12 3.5l7.5 5v11a1 1 0 0 1-1 1h-13a1 1 
     <ul class="track-steps">
         <li class="done"><span class="step-dot">1</span><span><strong>已下单</strong><br>{{ $latestOrder->number }}</span></li>
         <li @class(['done'=>$latestOrder->dispatched_at,'current'=>!$latestOrder->dispatched_at && $latestOrder->status!=='cancelled'])><span class="step-dot">2</span><span><strong>配送中</strong><br>{{ $latestOrder->dispatched_at?'配送方已发车':'等待配送方开始配送' }}</span></li>
-        <li @class(['done'=>$latestOrder->status==='delivered','current'=>$latestOrder->status==='dispatching'])><span class="step-dot">3</span><span><strong>已签收</strong><br>{{ $latestOrder->status==='delivered'?'实送数量已登记':'送达后由配送方登记实送' }}</span></li>
+        <li @class(['done'=>$latestOrder->status==='delivered','current'=>\App\Services\OrderRecords::progress($latestOrder)==='dispatching'])><span class="step-dot">3</span><span><strong>已签收</strong><br>{{ $latestOrder->status==='delivered'?'实送数量已登记':'送达后由配送方登记实送' }}</span></li>
     </ul>
     <p class="pop-note">送货日期 {{ $latestOrder->delivery_date }}</p>
     <a class="button wide" href="/orders/{{ $latestOrder->id }}">查看订单详情</a>
