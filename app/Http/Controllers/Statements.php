@@ -116,6 +116,7 @@ class Statements
         DB::transaction(function () use ($request, $id, $data) {
             $statement = DB::table('statements')->lockForUpdate()->find($id);
             abort_unless($statement, 404);
+            $this->authorizeSubject($request, $statement->subject);
             $hasActiveReceipts = DB::table('receipts')
                 ->whereNull('voided_at')
                 ->where(function ($query) use ($statement) {
@@ -151,6 +152,7 @@ class Statements
             DB::transaction(function () use ($request, $data, $id, $path, $invoiceAmount) {
                 $statement = DB::table('statements')->lockForUpdate()->find($id);
                 abort_unless($statement, 404);
+                $this->authorizeSubject($request, $statement->subject);
                 if ($statement->invoice_path) {
                     throw ValidationException::withMessages(['pdf' => '此对账单已关联发票。']);
                 }
@@ -166,15 +168,51 @@ class Statements
         return back()->with('message', '发票已关联。');
     }
 
-    public function download(int $id)
+    public function download(Request $request, int $id)
     {
-        $path = DB::table('statements')->whereId($id)->value('invoice_path');
+        $statement = DB::table('statements')->whereId($id)->first();
+        abort_unless($statement, 404);
+        $this->authorizeSubject($request, $statement->subject);
+        $path = $statement->invoice_path;
         abort_unless($path && Storage::disk('local')->exists($path), 404);
         return Storage::disk('local')->download($path, '对账发票-'.$id.'.pdf');
     }
 
+    /**
+     * 结算主体访问授权：admin 与供应商财务可访问全部主体，
+     * 单位财务仅限本单位及本单位订单归属的结算主体。
+     */
+    private function authorizeSubject(Request $request, string $subject): void
+    {
+        $user = $request->user();
+        if (in_array($user->role, ['admin', 'finance'], true)) {
+            return;
+        }
+        abort_unless($user->role === 'unit_finance', 403);
+        abort_unless(in_array($subject, $this->allowedSubjects((int) $user->unit_id), true), 403);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function allowedSubjects(int $unitId): array
+    {
+        $unit = DB::table('units')->find($unitId);
+        $entityIds = DB::table('orders')->where('unit_id', $unitId)
+            ->whereNotNull('billing_entity_id')->distinct()->pluck('billing_entity_id')->all();
+        if ($unit?->billing_entity_id) {
+            $entityIds[] = $unit->billing_entity_id;
+        }
+        $subjects = ['unit-'.$unitId];
+        foreach (array_unique($entityIds) as $entityId) {
+            $subjects[] = 'entity-'.$entityId;
+        }
+        return $subjects;
+    }
+
     private function context(Request $request, string $subject): array
     {
+        $this->authorizeSubject($request, $subject);
         $data = $request->validate(['period' => 'required|date_format:Y-m']);
         $period = $data['period'];
         [$kind, $id] = explode('-', $subject);
