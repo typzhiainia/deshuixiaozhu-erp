@@ -18,6 +18,8 @@ class BusinessAnalytics
             $key = $month->copy()->subMonths($offset)->format('Y-m');
             $trend[$key] = [
                 'revenue_cents' => 0,
+                'tax_cents' => 0,
+                'net_revenue_cents' => 0,
                 'cost_cents' => 0,
                 'gross_profit_cents' => 0,
                 'shrinkage_cents' => 0,
@@ -29,6 +31,8 @@ class BusinessAnalytics
         $summary = [
             'priced_revenue_cents' => 0,
             'revenue_cents' => 0,
+            'tax_cents' => 0,
+            'net_revenue_cents' => 0,
             'cost_cents' => 0,
             'gross_profit_cents' => 0,
             'shrinkage_cents' => 0,
@@ -53,7 +57,7 @@ class BusinessAnalytics
             ->select(
                 'o.id as order_id', 'o.number', 'o.delivery_date', 'o.unit_id', 'o.unit_name',
                 'l.product_id', 'l.name as product_name', 'l.spec', 'l.measure',
-                'l.actual', 'l.price_cents', 'l.cost_cents'
+                'l.actual', 'l.price_cents', 'l.cost_cents', 'l.tax_rate_bp'
             )
             ->cursor();
 
@@ -62,11 +66,16 @@ class BusinessAnalytics
             $rev = Billing::line($line->price_cents, $line->actual);
             $matched = $rev !== null && $line->cost_cents !== null;
             $cost = $matched ? (int) $line->cost_cents : 0;
+            // 售价为含税口径，出库成本为不含税口径，先把收入还原为不含税再核算毛利。
+            $tax = $rev === null ? 0 : Billing::splitTax($rev, (int) ($line->tax_rate_bp ?? 0))[1];
+            $net = $rev === null ? null : $rev - $tax;
 
             if ($matched && isset($trend[$linePeriod])) {
                 $trend[$linePeriod]['revenue_cents'] += $rev;
+                $trend[$linePeriod]['tax_cents'] += $tax;
+                $trend[$linePeriod]['net_revenue_cents'] += $net;
                 $trend[$linePeriod]['cost_cents'] += $cost;
-                $trend[$linePeriod]['gross_profit_cents'] += ($rev - $cost);
+                $trend[$linePeriod]['gross_profit_cents'] += ($net - $cost);
             }
 
             if ($linePeriod !== $period) {
@@ -79,6 +88,8 @@ class BusinessAnalytics
             }
             if ($matched) {
                 $summary['revenue_cents'] += $rev;
+                $summary['tax_cents'] += $tax;
+                $summary['net_revenue_cents'] += $net;
                 $summary['cost_cents'] += $cost;
             } else {
                 $summary['missing_lines']++;
@@ -93,6 +104,8 @@ class BusinessAnalytics
                     'orders' => [],
                     'billed_cents' => 0,
                     'revenue_cents' => 0,
+                    'tax_cents' => 0,
+                    'net_revenue_cents' => 0,
                     'cost_cents' => 0,
                     'profit_cents' => 0,
                     'margin_bp' => null,
@@ -105,8 +118,10 @@ class BusinessAnalytics
             }
             if ($matched) {
                 $customers[$uid]['revenue_cents'] += $rev;
+                $customers[$uid]['tax_cents'] += $tax;
+                $customers[$uid]['net_revenue_cents'] += $net;
                 $customers[$uid]['cost_cents'] += $cost;
-                $customers[$uid]['profit_cents'] += ($rev - $cost);
+                $customers[$uid]['profit_cents'] += ($net - $cost);
             } else {
                 $customers[$uid]['missing_lines']++;
             }
@@ -121,6 +136,8 @@ class BusinessAnalytics
                     'measure' => $line->measure,
                     'sold_qty' => 0,
                     'revenue_cents' => 0,
+                    'tax_cents' => 0,
+                    'net_revenue_cents' => 0,
                     'cost_cents' => 0,
                     'gross_profit_cents' => 0,
                     'shrinkage_qty' => 0,
@@ -133,13 +150,15 @@ class BusinessAnalytics
             $products[$pid]['sold_qty'] += (int) $line->actual;
             if ($matched) {
                 $products[$pid]['revenue_cents'] += $rev;
+                $products[$pid]['tax_cents'] += $tax;
+                $products[$pid]['net_revenue_cents'] += $net;
                 $products[$pid]['cost_cents'] += $cost;
-                $products[$pid]['gross_profit_cents'] += ($rev - $cost);
+                $products[$pid]['gross_profit_cents'] += ($net - $cost);
             } else {
                 $products[$pid]['missing_lines']++;
             }
 
-            if ($matched && $rev < $cost) {
+            if ($matched && $net < $cost) {
                 $lossLines[] = [
                     'order_id' => (int) $line->order_id,
                     'number' => $line->number,
@@ -149,8 +168,9 @@ class BusinessAnalytics
                     'actual' => (int) $line->actual,
                     'measure' => $line->measure,
                     'revenue_cents' => $rev,
+                    'net_revenue_cents' => $net,
                     'cost_cents' => $cost,
-                    'loss_cents' => $cost - $rev,
+                    'loss_cents' => $cost - $net,
                 ];
             }
         }
@@ -181,6 +201,8 @@ class BusinessAnalytics
                     'measure' => $m->measure,
                     'sold_qty' => 0,
                     'revenue_cents' => 0,
+                    'tax_cents' => 0,
+                    'net_revenue_cents' => 0,
                     'cost_cents' => 0,
                     'gross_profit_cents' => 0,
                     'shrinkage_qty' => 0,
@@ -213,19 +235,19 @@ class BusinessAnalytics
         }
 
         $summary['order_count'] = count($monthOrders);
-        $summary['gross_profit_cents'] = $summary['revenue_cents'] - $summary['cost_cents'];
+        $summary['gross_profit_cents'] = $summary['net_revenue_cents'] - $summary['cost_cents'];
         $summary['shrinkage_cents'] = $trend[$period]['shrinkage_cents'];
         $summary['expense_cents'] = $trend[$period]['expense_cents'];
         $summary['net_profit_cents'] = $trend[$period]['net_profit_cents'];
-        $summary['margin_bp'] = $summary['revenue_cents'] > 0
-            ? (int) round($summary['gross_profit_cents'] * 10000 / $summary['revenue_cents'])
+        $summary['margin_bp'] = $summary['net_revenue_cents'] > 0
+            ? (int) round($summary['gross_profit_cents'] * 10000 / $summary['net_revenue_cents'])
             : null;
 
         foreach ($customers as &$c) {
             $c['order_count'] = count($c['orders']);
             unset($c['orders']);
-            $c['margin_bp'] = $c['revenue_cents'] > 0
-                ? (int) round($c['profit_cents'] * 10000 / $c['revenue_cents'])
+            $c['margin_bp'] = $c['net_revenue_cents'] > 0
+                ? (int) round($c['profit_cents'] * 10000 / $c['net_revenue_cents'])
                 : null;
         }
         unset($c);
@@ -234,8 +256,8 @@ class BusinessAnalytics
 
         foreach ($products as &$p) {
             $p['net_profit_cents'] = $p['gross_profit_cents'] - $p['shrinkage_cents'];
-            $p['margin_bp'] = $p['revenue_cents'] > 0
-                ? (int) round($p['net_profit_cents'] * 10000 / $p['revenue_cents'])
+            $p['margin_bp'] = $p['net_revenue_cents'] > 0
+                ? (int) round($p['net_profit_cents'] * 10000 / $p['net_revenue_cents'])
                 : null;
         }
         unset($p);
@@ -258,7 +280,7 @@ class BusinessAnalytics
             ->whereIn('m.id', $latestIds)
             ->where('m.balance', '>', 0)
             ->where('p.active', true)
-            ->select('p.id', 'p.name', 'p.spec', 'p.measure', 'p.price_cents', 'm.balance', 'm.balance_cents')
+            ->select('p.id', 'p.name', 'p.spec', 'p.measure', 'p.price_cents', 'p.tax_rate_bp', 'm.balance', 'm.balance_cents')
             ->get()
             ->keyBy('id');
 
@@ -269,16 +291,19 @@ class BusinessAnalytics
         $alerts = [];
         foreach ($stocks as $pid => $item) {
             $avgCost = (int) round($item->balance_cents * 100 / $item->balance);
-            if ($item->price_cents !== null && (int) $item->price_cents < $avgCost) {
+            $sell = $item->price_cents === null
+                ? null
+                : self::netOf((int) $item->price_cents, (int) ($item->tax_rate_bp ?? 0));
+            if ($sell !== null && $sell < $avgCost) {
                 $alerts[] = [
                     'product_id' => (int) $pid,
                     'product_name' => $item->name,
                     'spec' => $item->spec,
                     'measure' => $item->measure,
                     'scope' => '基础售价',
-                    'sell_cents' => (int) $item->price_cents,
+                    'sell_cents' => $sell,
                     'avg_cost_cents' => $avgCost,
-                    'diff_cents' => $avgCost - (int) $item->price_cents,
+                    'diff_cents' => $avgCost - $sell,
                 ];
             }
         }
@@ -301,16 +326,17 @@ class BusinessAnalytics
             $item = $stocks->get($c->product_id);
             if (!$item) continue;
             $avgCost = (int) round($item->balance_cents * 100 / $item->balance);
-            if ((int) $c->price_cents < $avgCost) {
+            $sell = self::netOf((int) $c->price_cents, (int) ($item->tax_rate_bp ?? 0));
+            if ($sell < $avgCost) {
                 $alerts[] = [
                     'product_id' => (int) $c->product_id,
                     'product_name' => $item->name,
                     'spec' => $item->spec,
                     'measure' => $item->measure,
                     'scope' => $c->unit_name.' 合同价',
-                    'sell_cents' => (int) $c->price_cents,
+                    'sell_cents' => $sell,
                     'avg_cost_cents' => $avgCost,
-                    'diff_cents' => $avgCost - (int) $c->price_cents,
+                    'diff_cents' => $avgCost - $sell,
                 ];
             }
         }
@@ -321,7 +347,8 @@ class BusinessAnalytics
                 $bp = (int) $u->discount_bp;
                 foreach ($stocks as $pid => $item) {
                     if ($item->price_cents === null || isset($seen[$u->id.'-'.$pid])) continue;
-                    $sell = Pricing::resolve((int) $item->price_cents, null, $bp);
+                    $gross = Pricing::resolve((int) $item->price_cents, null, $bp);
+                    $sell = $gross === null ? null : self::netOf($gross, (int) ($item->tax_rate_bp ?? 0));
                     $avgCost = (int) round($item->balance_cents * 100 / $item->balance);
                     if ($sell !== null && $sell < $avgCost) {
                         $alerts[] = [
@@ -341,6 +368,14 @@ class BusinessAnalytics
 
         usort($alerts, fn ($a, $b) => $b['diff_cents'] <=> $a['diff_cents']);
         return array_slice($alerts, 0, 30);
+    }
+
+    /**
+     * 含税价还原为不含税价，使其与不含税的出库成本保持同一口径。
+     */
+    private static function netOf(int $grossCents, int $taxRateBp): int
+    {
+        return $grossCents - Billing::splitTax($grossCents, $taxRateBp)[1];
     }
 
     public static function formatMargin(?int $bp): string

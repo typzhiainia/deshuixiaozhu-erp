@@ -26,9 +26,9 @@ use App\Services\Quantity;
 </form>
 
 <section class="biz-metrics" aria-label="经营损益概览">
-    <div>配比销售额<strong>{{ Billing::show($summary['revenue_cents']) }}</strong><small>共 {{ $summary['order_count'] }} 笔已配送</small></div>
-    <div>销售成本<strong>{{ Billing::show($summary['cost_cents']) }}</strong><small>配比出库成本</small></div>
-    <div>销售毛利<strong>{{ Billing::show($summary['gross_profit_cents']) }}</strong><small>毛利率 {{ BusinessAnalytics::formatMargin($summary['margin_bp']) }}</small></div>
+    <div>配比销售额<strong>{{ Billing::show($summary['revenue_cents']) }}</strong><small>含税 · 其中税额 {{ Billing::show($summary['tax_cents']) }} · 共 {{ $summary['order_count'] }} 笔已配送</small></div>
+    <div>销售成本<strong>{{ Billing::show($summary['cost_cents']) }}</strong><small>配比出库成本（不含税）</small></div>
+    <div>销售毛利<strong>{{ Billing::show($summary['gross_profit_cents']) }}</strong><small>不含税收入 − 出库成本 · 毛利率 {{ BusinessAnalytics::formatMargin($summary['margin_bp']) }}</small></div>
     <div>库存净损耗<strong>{{ Billing::show($summary['shrinkage_cents']) }}</strong><small>损耗＋盘亏−盘盈</small></div>
     <div>经营费用<strong>{{ Billing::show($summary['expense_cents']) }}</strong><small><a href="/admin/finance?tab=expenses&period={{ $period }}">查看费用明细</a></small></div>
     <div>月度经营净利<strong>{{ Billing::show($summary['net_profit_cents']) }}</strong><small>毛利 − 损耗 − 费用</small></div>
@@ -44,7 +44,7 @@ use App\Services\Quantity;
     @if($invertedPrices)
     <h3 style="font-size:14px;margin:10px 0 6px">当前报价倒挂（在售售价低于库存移动均价）</h3>
     <div class="table-wrap"><table>
-        <thead><tr><th>商品</th><th>规格</th><th>报价范围</th><th>当前售价</th><th>库存移动均价</th><th>每单位倒挂</th></tr></thead>
+        <thead><tr><th>商品</th><th>规格</th><th>报价范围</th><th>当前售价（不含税）</th><th>库存移动均价（不含税）</th><th>每单位倒挂</th></tr></thead>
         <tbody>
         @foreach($invertedPrices as $a)
             <tr>
@@ -63,7 +63,7 @@ use App\Services\Quantity;
     @if($lossLines)
     <h3 style="font-size:14px;margin:14px 0 6px">本月亏本实送明细（实送金额低于出库成本）</h3>
     <div class="table-wrap"><table>
-        <thead><tr><th>订单号</th><th>送货日期</th><th>采购单位</th><th>商品</th><th>实送量</th><th>实送金额</th><th>出库成本</th><th>亏损额</th></tr></thead>
+        <thead><tr><th>订单号</th><th>送货日期</th><th>采购单位</th><th>商品</th><th>实送量</th><th>实送含税金额</th><th>实送不含税金额</th><th>出库成本</th><th>亏损额</th></tr></thead>
         <tbody>
         @foreach($lossLines as $l)
             <tr>
@@ -73,6 +73,7 @@ use App\Services\Quantity;
                 <td>{{ $l['product_name'] }}</td>
                 <td>{{ Quantity::show($l['actual']) }} {{ $l['measure'] }}</td>
                 <td>{{ Billing::show($l['revenue_cents']) }}</td>
+                <td>{{ Billing::show($l['net_revenue_cents']) }}</td>
                 <td>{{ Billing::show($l['cost_cents']) }}</td>
                 <td class="biz-alert">−{{ Billing::show($l['loss_cents']) }}</td>
             </tr>
@@ -86,12 +87,13 @@ use App\Services\Quantity;
 <section class="panel">
     <h2>近 6 个月经营损益趋势</h2>
     <div class="table-wrap"><table>
-        <thead><tr><th>月份</th><th>配比销售额</th><th>销售成本</th><th>销售毛利</th><th>库存净损耗</th><th>经营费用</th><th>经营净利</th></tr></thead>
+        <thead><tr><th>月份</th><th>配比销售额</th><th>其中税额</th><th>销售成本</th><th>销售毛利</th><th>库存净损耗</th><th>经营费用</th><th>经营净利</th></tr></thead>
         <tbody>
         @foreach($trend as $m => $row)
             <tr @if($m === $period) style="background:#f5faf6;font-weight:700" @endif>
                 <td>{{ $m }}</td>
                 <td>{{ Billing::show($row['revenue_cents']) }}</td>
+                <td>{{ Billing::show($row['tax_cents']) }}</td>
                 <td>{{ Billing::show($row['cost_cents']) }}</td>
                 <td>{{ Billing::show($row['gross_profit_cents']) }}</td>
                 <td>{{ Billing::show($row['shrinkage_cents']) }}</td>
@@ -106,7 +108,7 @@ use App\Services\Quantity;
 <section class="panel">
     <h2>{{ $period }} 客户利润排行</h2>
     <div class="table-wrap"><table>
-        <thead><tr><th>排名</th><th>客户单位</th><th>已配送单数</th><th>已定价实送额</th><th>配比销售额</th><th>出库成本</th><th>销售毛利</th><th>毛利率</th><th>缺成本/售价行</th></tr></thead>
+        <thead><tr><th>排名</th><th>客户单位</th><th>已配送单数</th><th>已定价实送额</th><th>配比销售额</th><th>其中税额</th><th>出库成本</th><th>销售毛利</th><th>毛利率</th><th>缺成本/售价行</th></tr></thead>
         <tbody>
         @forelse($customers as $c)
             <tr>
@@ -115,13 +117,14 @@ use App\Services\Quantity;
                 <td>{{ $c['order_count'] }}</td>
                 <td>{{ Billing::show($c['billed_cents']) }}</td>
                 <td>{{ Billing::show($c['revenue_cents']) }}</td>
+                <td>{{ Billing::show($c['tax_cents']) }}</td>
                 <td>{{ Billing::show($c['cost_cents']) }}</td>
                 <td @class(['biz-alert' => $c['profit_cents'] < 0])><strong>{{ Billing::show($c['profit_cents']) }}</strong></td>
                 <td>{{ BusinessAnalytics::formatMargin($c['margin_bp']) }}</td>
                 <td>{{ $c['missing_lines'] ?: '—' }}</td>
             </tr>
         @empty
-            <tr><td colspan="9">本月暂无客户销售数据。</td></tr>
+            <tr><td colspan="10">本月暂无客户销售数据。</td></tr>
         @endforelse
         </tbody>
     </table></div>
@@ -130,7 +133,7 @@ use App\Services\Quantity;
 <section class="panel">
     <h2>{{ $period }} 商品利润与损耗排行</h2>
     <div class="table-wrap"><table>
-        <thead><tr><th>排名</th><th>商品</th><th>规格</th><th>实送销量</th><th>配比销售额</th><th>出库成本</th><th>销售毛利</th><th>净损耗量</th><th>净损耗额</th><th>扣损净毛利</th><th>净毛利率</th></tr></thead>
+        <thead><tr><th>排名</th><th>商品</th><th>规格</th><th>实送销量</th><th>配比销售额</th><th>其中税额</th><th>出库成本</th><th>销售毛利</th><th>净损耗量</th><th>净损耗额</th><th>扣损净毛利</th><th>净毛利率</th></tr></thead>
         <tbody>
         @forelse($products as $p)
             <tr>
@@ -139,6 +142,7 @@ use App\Services\Quantity;
                 <td>{{ $p['spec'] }}</td>
                 <td>{{ Quantity::show($p['sold_qty']) }} {{ $p['measure'] }}</td>
                 <td>{{ Billing::show($p['revenue_cents']) }}</td>
+                <td>{{ Billing::show($p['tax_cents']) }}</td>
                 <td>{{ Billing::show($p['cost_cents']) }}</td>
                 <td>{{ Billing::show($p['gross_profit_cents']) }}</td>
                 <td>{{ $p['shrinkage_qty'] ? Quantity::show($p['shrinkage_qty']).' '.$p['measure'] : '—' }}</td>
@@ -147,7 +151,7 @@ use App\Services\Quantity;
                 <td>{{ BusinessAnalytics::formatMargin($p['margin_bp']) }}</td>
             </tr>
         @empty
-            <tr><td colspan="11">本月暂无商品销售或损耗数据。</td></tr>
+            <tr><td colspan="12">本月暂无商品销售或损耗数据。</td></tr>
         @endforelse
         </tbody>
     </table></div>
