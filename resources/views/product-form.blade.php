@@ -4,7 +4,7 @@
 <label>分类<input name="category" value="{{ $p->category??'' }}" maxlength="40" required></label>
 <label>规格<input name="spec" value="{{ $p->spec??'' }}" maxlength="80" required></label>
 <label>计量单位<input name="measure" value="{{ $p->measure??'' }}" maxlength="12" required></label>
-<label>每计量单位单价（元）<input name="price" type="number" min="0" max="999999.99" step="0.01" value="{{ isset($p->price_cents)?\App\Services\Quantity::show($p->price_cents):'' }}" required></label>
+<label>每计量单位单价（元，留空为待定价）<input name="price" type="number" min="0" max="999999.99" step="0.01" placeholder="留空表示待定价" value="{{ isset($p->price_cents)?\App\Services\Quantity::show($p->price_cents):'' }}"></label>
 <label>可订状态<select name="active"><option value="1" @selected($p->active??true)>可订</option><option value="0" @selected($p && !$p->active)>下架</option></select></label>
 <label>批次追溯<select name="trace_required">
 <option value="0">按需登记</option><option value="1" @selected($p->trace_required??false)>实送时必填</option>

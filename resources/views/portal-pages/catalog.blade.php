@@ -163,7 +163,7 @@ $defaultCategoryIcon = '<path d="M4.5 8.5 12 3.5l7.5 5v11a1 1 0 0 1-1 1h-13a1 1 
         </dl>
     </div>
     <div class="modal-foot">
-        <label class="stepper"><span class="sr">填写订购数量</span><button type="button" data-step="-1" aria-label="减少数量">−</button><input type="number" min="0" step="0.01" value="0" inputmode="decimal" data-modal-input><button type="button" data-step="1" aria-label="增加数量">+</button></label>
+        <label class="stepper"><span class="sr">填写订购数量</span><button type="button" data-step="-1" aria-label="减少数量">−</button><input type="number" min="0" max="999999.99" step="0.01" value="0" inputmode="decimal" data-modal-input><button type="button" data-step="1" aria-label="增加数量">+</button></label>
         <button type="button" class="primary" data-product-modal-add>加入清单</button>
     </div>
 </div>

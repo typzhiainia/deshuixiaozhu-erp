@@ -140,11 +140,13 @@ checkOrder($reactivated->status === 'submitted' && $reactivated->delivery_date =
 // Clean up buyerB test orders & logs so downstream tests/inventory.php sees clean December stats.
 $delivery->deliver(orderRequest($admin, ['version' => 4, 'reason' => '结清测试单', 'items' => [$srcLine->id => '0'], 'shortages' => [$srcLine->id => 'close']]), $srcOrder->id);
 
-// Contract-only product (null base price_cents) is visible & savable in buyer catalog and purchase plans.
-$customPid = DB::table('products')->insertGetId([
+// Contract-only product (null base price_cents) can be created via web form and is visible & savable in buyer catalog and purchase plans.
+(new App\Http\Controllers\SetupController())->product(orderRequest($admin, [
     'name' => '定制专供粉', 'category' => '面粉', 'spec' => '25kg 袋装', 'measure' => '袋',
-    'price_cents' => null, 'active' => true, 'trace_required' => false, 'created_at' => now(), 'updated_at' => now(),
-]);
+    'price' => '', 'active' => '1', 'trace_required' => '0',
+]));
+$customPid = (int) DB::table('products')->where('name', '定制专供粉')->value('id');
+checkOrder($customPid > 0 && DB::table('products')->whereId($customPid)->value('price_cents') === null, 'Web form failed to save unpriced product');
 DB::table('contract_prices')->insert([
     'unit_id' => $buyerB->unit_id, 'product_id' => $customPid, 'effective_on' => '2026-12-01', 'price_cents' => 9800,
 ]);

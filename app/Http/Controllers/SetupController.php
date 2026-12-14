@@ -319,11 +319,12 @@ class SetupController
         $id=$request->integer('id');
         $data=$request->validate(['id'=>'nullable|exists:products,id',
             'name'=>['required','string','max:80',Rule::unique('products')->where('spec',$request->input('spec'))->where('measure',$request->input('measure'))->ignore($id)],
-            'category'=>'required|string|max:40','spec'=>'required|string|max:80','measure'=>'required|string|max:12','active'=>'required|boolean','price'=>'required','trace_required'=>'sometimes|boolean',
+            'category'=>'required|string|max:40','spec'=>'required|string|max:80','measure'=>'required|string|max:12','active'=>'required|boolean','price'=>'nullable','trace_required'=>'sometimes|boolean',
             'remove_image'=>'nullable|boolean',
             'image'=>'nullable|image|mimes:jpg,jpeg,png,webp|max:5120|dimensions:max_width=4096,max_height=4096']);
         $removeImage = $request->boolean('remove_image');
-        $data['price_cents']=Quantity::parse($data['price']);
+        $priceInput = isset($data['price']) ? trim((string) $data['price']) : '';
+        $data['price_cents'] = $priceInput === '' ? null : Quantity::parse($priceInput);
         unset($data['id'],$data['price'],$data['image'],$data['remove_image']);
         $data['updated_at']=now();
         $disk = Storage::disk('local');
@@ -354,9 +355,10 @@ class SetupController
                     throw ValidationException::withMessages(['measure'=>'已有库存流水或未完成订单，请新增商品以更换规格或单位。']);
                 }
                 DB::table('products')->whereId($id)->update($data);
-                if ((int)$product->price_cents !== (int)$data['price_cents'] || $product->price_cents === null) {
+                $oldPrice = $product->price_cents === null ? null : (int) $product->price_cents;
+                if ($oldPrice !== $data['price_cents']) {
                     OperationLog::record($request->user()->id,'修改商品基础价',$product->name,
-                        ['原单价（分）'=>$product->price_cents,'新单价（分）'=>$data['price_cents']]);
+                        ['原单价（分）'=>$oldPrice,'新单价（分）'=>$data['price_cents']]);
                 }
                 return $product->image;
             }, 3);
