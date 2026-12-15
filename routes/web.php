@@ -44,6 +44,9 @@ Route::middleware(['auth','role:admin,finance,unit_finance'])->group(function ()
 });
 Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
     Route::post('/inventory',[\App\Http\Controllers\InventoryController::class,'store']);
+    Route::get('/updates',[\App\Http\Controllers\UpdateController::class,'index']);
+    Route::post('/updates/check',[\App\Http\Controllers\UpdateController::class,'check'])->middleware('throttle:6,1');
+    Route::post('/updates/install',[\App\Http\Controllers\UpdateController::class,'install'])->middleware('throttle:3,1');
     Route::get('/dashboard',[\App\Http\Controllers\DashboardController::class,'index']);
     Route::get('/management',[\App\Http\Controllers\ManagementController::class,'index']);
     Route::get('/management/export',[\App\Http\Controllers\ManagementController::class,'export']);

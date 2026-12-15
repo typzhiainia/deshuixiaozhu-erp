@@ -669,3 +669,45 @@ Artisan::command('procurement:restore {name}', function () {
 
 Illuminate\Support\Facades\Schedule::command('procurement:backup')
     ->dailyAt('02:00')->withoutOverlapping(180);
+
+use App\Services\Updates\Release;
+use App\Services\Updates\Updater;
+
+Artisan::command('procurement:update-init', function () {
+    Updater::init();
+    $this->info('已记录当前代码基线。请将站点根目录指向 '.config('updates.root').'/current/public');
+})->purpose('准备独立版本目录并确认可信代码基线');
+
+Artisan::command('procurement:update-run', function () {
+    Updater::run();
+})->purpose('处理管理员确认的升级任务');
+
+Illuminate\Support\Facades\Schedule::command('procurement:update-run')->everyMinute();
+
+Artisan::command('procurement:verify-update {mode} {version}', function () {
+    $meta = json_decode(file_get_contents(base_path('bootstrap/release.json')),true,flags:JSON_THROW_ON_ERROR);
+    $expected = json_decode(stream_get_contents(STDIN),true,flags:JSON_THROW_ON_ERROR);
+    if ($meta['database'] !== Illuminate\Support\Facades\DB::connection()->getDatabaseName()
+        || $this->argument('version') !== config('updates.version')) return 1;
+    if ($this->argument('mode') === 'migrate' && $this->call('migrate',['--force'=>true])!==0) return 1;
+    if (Updater::snapshot() !== $expected || !view()->exists('updates') || !view()->exists('portal')) return 1;
+    if ($this->argument('mode') === 'verify' && realpath(config('updates.root').'/current')!==base_path()) return 1;
+    $response = app(Illuminate\Contracts\Http\Kernel::class)->handle(
+        Illuminate\Http\Request::create(rtrim(config('app.url'),'/').'/login','GET')
+    );
+    if (!$response->isSuccessful() || !str_contains($response->getContent(),'name="password"')) return 1;
+    $this->info('UPDATE_CHECK_OK');
+})->purpose('在升级副本内核对数据库和版本');
+
+Artisan::command('procurement:release-pack {directory}', function () {
+    Release::pack($this->argument('directory'));
+    $this->info('已生成 V'.config('updates.version').' 更新包 v'.config('updates.version').'.zip。');
+})->purpose('从干净的发行副本生成更新包');
+
+Artisan::command('procurement:report-install', function () {
+    Release::reportInstall();
+})->purpose('仅在主动开启统计后向指定更新中心报告实例标识和版本');
+
+if (config('updates.telemetry') && config('updates.server')) {
+    Illuminate\Support\Facades\Schedule::command('procurement:report-install')->dailyAt('03:30');
+}
