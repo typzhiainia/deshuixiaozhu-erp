@@ -1,5 +1,5 @@
 <article class="delivery-slip" aria-label="打印送货单">
-    <header><h1>{{ config('app.name') }} · 送货/出库单</h1><p>订单编号　{{ $order->number }}　｜　{{ \App\Services\SystemSettings::FULFILLMENT_METHODS[$order->fulfillment_method ?? 'delivery'] ?? '自有车队配送' }}　｜　{{ $status[\App\Services\OrderRecords::progress($order)] }}</p></header>
+    <header><h1>{{ \App\Services\SystemSettings::get('company_name') }} · 送货/出库单</h1><p>订单编号　{{ $order->number }}　｜　{{ \App\Services\SystemSettings::FULFILLMENT_METHODS[$order->fulfillment_method ?? 'delivery'] ?? '自有车队配送' }}　｜　{{ $status[\App\Services\OrderRecords::progress($order)] }}</p></header>
     <dl>
         <dt>收货单位</dt><dd>{{ $order->unit_name }}</dd><dt>交付日期</dt><dd>{{ $order->delivery_date }}</dd>
         <dt>收货人</dt><dd>{{ $order->contact }}</dd><dt>联系电话</dt><dd>{{ $order->phone }}</dd>

@@ -69,7 +69,7 @@ class Release
         $asset = $assets[$name] ?? [];
         $digest = $asset['digest'] ?? '';
         return [
-            'tag'=>$tag, 'version'=>ltrim($tag,'v'),
+            'tag'=>$tag, 'version'=>ltrim($tag,'v'), 'source'=>'',
             'notes'=>mb_substr((string)($release['body'] ?? ''),0,6000),
             'ready'=>preg_match('/^sha256:[a-f0-9]{64}$/D',$digest)===1,
             'digest'=>$digest,'asset'=>$name,
@@ -150,7 +150,7 @@ class Release
         self::download($url.$asset,"$dir/erp.zip",268435456,true);
     }
 
-    public static function unpack(string $dir, string $target, string $version, string $digest): void
+    public static function unpack(string $dir, string $target, string $version, string $digest, bool &$createdTarget = false): void
     {
         if (!version_compare($version,config('updates.version'),'>')
             || !hash_equals($digest,'sha256:'.hash_file('sha256',"$dir/erp.zip"))) {
@@ -170,7 +170,9 @@ class Release
                 throw new RuntimeException('更新包包含异常文件。');
             }
         }
-        if (!mkdir($target,0755) || !$zip->extractTo($target)) throw new RuntimeException('更新包解压失败。');
+        if (!mkdir($target,0755)) throw new RuntimeException('候选版本目录创建失败。');
+        $createdTarget = true;
+        if (!$zip->extractTo($target)) throw new RuntimeException('更新包解压失败。');
         $zip->close();
         foreach (['artisan','vendor/autoload.php','bootstrap/app.php','public/index.php','config/updates.php'] as $file) {
             if (!is_file("$target/$file")) throw new RuntimeException('更新包缺少必需文件。');

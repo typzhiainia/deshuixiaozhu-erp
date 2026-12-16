@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>送货单打印预览</title>
 <link rel="stylesheet" href="/assets/delivery-print.css?v=2" media="print">
-<script src="/assets/app.js?v=14" defer></script>
+<script src="/assets/app.js?v=15" defer></script>
 <style>
 body{font:16px/1.5 sans-serif;margin:24px auto;max-width:960px;padding:0 16px}
 @media screen{.delivery-slip{border:1px solid #b5c9bc;padding:20px;margin:20px 0}.delivery-slip table{width:100%;text-align:center}.delivery-slip dd{margin:0}}

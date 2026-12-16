@@ -15,12 +15,16 @@ use App\Http\Controllers\StaffController;
 use App\Http\Controllers\Supplier;
 use App\Http\Controllers\UpstreamSupplierController;
 use Illuminate\Support\Facades\Route;
+Route::get('/brand-assets/{file}',[SetupController::class,'brandAsset'])
+    ->where('file','[a-f0-9-]{36}\.(?:jpg|jpeg|png|webp)');
 Route::get('/login',[SessionController::class,'login'])->name('login')->middleware('guest');
-Route::post('/login',[SessionController::class,'authenticate'])->middleware(['guest','throttle:8,1']);
+Route::post('/login',[SessionController::class,'authenticate'])->middleware(['guest','throttle:login']);
 Route::post('/logout',[SessionController::class,'logout'])->middleware('auth');
 Route::post('/password',[SessionController::class,'updatePassword'])
     ->middleware(['auth','role:admin,buyer,driver,finance,unit_finance','throttle:8,1']);
 Route::get('/',[SessionController::class,'home'])->name('home')->middleware(['auth','role:admin,buyer,driver,finance,unit_finance']);
+Route::get('/app-version',[\App\Http\Controllers\UpdateController::class,'version'])
+    ->middleware(['auth','role:admin,buyer,driver,finance,unit_finance']);
 Route::middleware(['auth','role:buyer'])->group(function () {
     Route::get('/catalog',[CatalogController::class,'catalog']);
     Route::post('/catalog/{id}/favorite',[CatalogController::class,'favorite'])->whereNumber('id');
@@ -46,6 +50,7 @@ Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
     Route::post('/inventory',[\App\Http\Controllers\InventoryController::class,'store']);
     Route::get('/updates',[\App\Http\Controllers\UpdateController::class,'index']);
     Route::post('/updates/check',[\App\Http\Controllers\UpdateController::class,'check'])->middleware('throttle:6,1');
+    Route::post('/updates/notice',[\App\Http\Controllers\UpdateController::class,'publishNotice'])->middleware('throttle:10,1');
     Route::post('/updates/install',[\App\Http\Controllers\UpdateController::class,'install'])->middleware('throttle:3,1');
     Route::get('/dashboard',[\App\Http\Controllers\DashboardController::class,'index']);
     Route::get('/management',[\App\Http\Controllers\ManagementController::class,'index']);
@@ -65,6 +70,7 @@ Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
     Route::get('/export',[ProcurementReportController::class,'export']);
     Route::get('/manage',[SetupController::class,'manage']);
     Route::post('/settings',[SetupController::class,'saveSettings']);
+    Route::post('/settings/branding',[SetupController::class,'saveBranding']);
     Route::post('/settings/preset',[SetupController::class,'applyPreset']);
     Route::post('/units',[SetupController::class,'unit']);
     Route::post('/products',[SetupController::class,'product']);
@@ -97,15 +103,17 @@ Route::middleware(['auth','role:admin,finance'])->prefix('admin')->group(functio
     Route::post('/expenses/{id}/void',[\App\Http\Controllers\FinanceController::class,'voidExpense'])->whereNumber('id');
     Route::get('/accounts',[Accounts::class,'index']);
     Route::post('/receipts/{id}/void',[Accounts::class,'voidReceipt'])->whereNumber('id');
-    Route::get('/statements/{subject}',[Statements::class,'show'])->where('subject','(?:unit|entity)-[0-9]+');
-    Route::get('/statements/{subject}/export',[Statements::class,'export'])->where('subject','(?:unit|entity)-[0-9]+');
     Route::post('/statements/{subject}/confirm',[Statements::class,'confirm'])->where('subject','(?:unit|entity)-[0-9]+');
     Route::post('/statements/{id}/reopen',[Statements::class,'reopen'])->whereNumber('id');
     Route::post('/statements/{id}/invoice',[Statements::class,'invoice'])->whereNumber('id');
-    Route::get('/statements/{id}/invoice',[Statements::class,'download'])->whereNumber('id');
     Route::post('/receipts',[Accounts::class,'store']);
     Route::post('/orders/{id}/lines/{line}/legacy-price',[FulfillmentController::class,'priceLegacyLine'])->whereNumber(['id','line']);
     Route::post('/invoices',[InvoiceController::class,'upload']);
+});
+Route::middleware(['auth','role:admin,finance,unit_finance'])->prefix('admin')->group(function () {
+    Route::get('/statements/{subject}',[Statements::class,'show'])->where('subject','(?:unit|entity)-[0-9]+');
+    Route::get('/statements/{subject}/export',[Statements::class,'export'])->where('subject','(?:unit|entity)-[0-9]+');
+    Route::get('/statements/{id}/invoice',[Statements::class,'download'])->whereNumber('id');
 });
 
 Route::match(['get','post'], '/install', \App\Http\Controllers\InstallController::class)

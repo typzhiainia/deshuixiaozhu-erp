@@ -110,6 +110,18 @@ function runUpdate(bool $success): void
     assertUpdate((realpath("$tmp/current")!==base_path())===$success,'Wrong active version');
 }
 fixturePackage(true);
+// An interrupted job must never reclaim an existing release directory.
+$existingId = '1234567890abcdef';
+mkdir("$tmp/releases/$existingId");
+Updater::write('pending',['id'=>$existingId,'stage'=>'检查环境']);
+try {
+    Updater::run();
+    throw new LogicException('Interrupted job was accepted');
+} catch (RuntimeException $error) {
+    assertUpdate(str_contains($error->getMessage(), '未切换版本'), 'Unexpected interruption result');
+}
+assertUpdate(is_dir("$tmp/releases/$existingId"),'Existing release was removed');
+rmdir("$tmp/releases/$existingId");
 file_put_contents($config,"\n",FILE_APPEND);
 assertUpdate(in_array(false,Updater::checks(),true),'Local changes ignored');
 file_put_contents($config,$original);
@@ -120,6 +132,7 @@ assertUpdate(!isset(Updater::read('history')[0]['backup']),'Invalid digest reach
 rename("$package/original.zip","$package/v$version.zip");
 runUpdate(false);
 assertUpdate(str_contains(Updater::read('history')[0]['stage'],'已回退'),'Rollback not executed');
+assertUpdate(glob("$tmp/releases/*") === [],'Failed release directory not cleaned up');
 rename($package,"$tmp/broken");
 fixturePackage(false);
 runUpdate(true);

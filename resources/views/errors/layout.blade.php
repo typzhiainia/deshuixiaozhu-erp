@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>@yield('title') · {{ config('app.name') }}</title>
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/assets/app.css?v=26">
+<link rel="stylesheet" href="/assets/app.css?v=28">
 <style>
 body{display:grid;place-items:center;min-height:100svh;padding:20px;background:#eef5ef}
 main{width:min(100%,460px);padding:clamp(24px,5vw,38px);background:white;border:1px solid #d8e6dc;border-radius:18px}

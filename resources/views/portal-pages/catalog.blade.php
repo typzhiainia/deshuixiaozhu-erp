@@ -23,7 +23,7 @@ $shortcutIcon = function (string $paths) {
 <form action="/orders" method="post" class="catalog" data-catalog data-collection-current="{{ $collection }}" data-show-prices="{{ $showBuyerPrices ? '1' : '0' }}">
 @csrf<input type="hidden" name="token" value="{{ old('token', (string) Illuminate\Support\Str::uuid()) }}">
 <section class="catalog-main">
-<header class="catalog-banner">
+<header @class(['catalog-banner', 'banner-plain' => ($settings['industry_preset'] ?? 'general') !== 'food'])>
     <div><h1>{{ $settings['catalog_title'] }}</h1><p>{{ $settings['catalog_subtitle'] }}</p>
         <div class="banner-tags">
             @foreach($settings['catalog_tags'] as $tag)<span>{{ $tag }}</span>@endforeach

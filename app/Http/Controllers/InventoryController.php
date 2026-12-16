@@ -46,14 +46,18 @@ class InventoryController
             ->where('o.status', 'delivered')->where('l.actual', '>', 0)
             ->where('o.delivery_date', '>=', $start->toDateString())->where('o.delivery_date', '<', $end->toDateString())
             ->when($selected, fn ($q) => $q->where('l.product_id', $selected))
-            ->select('l.price_cents', 'l.actual', 'l.cost_cents')->cursor();
-        $revenue = $cost = $missing = 0;
+            ->select('l.price_cents', 'l.actual', 'l.cost_cents', 'l.tax_rate_bp')->cursor();
+        $revenue = $netRevenue = $taxAmount = $cost = $missing = 0;
         foreach ($sales as $line) {
             if ($line->cost_cents === null || $line->price_cents === null) {
                 $missing++;
                 continue;
             }
-            $revenue += Billing::line($line->price_cents, $line->actual);
+            $gross = Billing::line($line->price_cents, $line->actual);
+            [$net, $tax] = Billing::splitTax($gross, (int) ($line->tax_rate_bp ?? 0));
+            $revenue += $gross;
+            $netRevenue += $net;
+            $taxAmount += $tax;
             $cost += $line->cost_cents;
         }
 
@@ -63,7 +67,7 @@ class InventoryController
             ->whereIn('kind', ['loss', 'short', 'gain'])
             ->sum('value_cents');
 
-        return compact('products', 'suppliers', 'stock', 'totalTracked', 'historyQuery', 'revenue', 'cost', 'missing', 'shrinkage', 'month', 'selected');
+        return compact('products', 'suppliers', 'stock', 'totalTracked', 'historyQuery', 'revenue', 'netRevenue', 'taxAmount', 'cost', 'missing', 'shrinkage', 'month', 'selected');
     }
 
     public function index(Request $request)

@@ -18,8 +18,7 @@ class Statements
 {
     public function show(Request $request, string $subject)
     {
-        [$period, $name, $orders] = $this->context($request, $subject);
-        $statement = DB::table('statements')->where(compact('subject', 'period'))->first();
+        [$period, $name, $orders, $statement, $unitOnly] = $this->readContext($request, $subject);
         [$rows, $amount, $pending] = $statement
             ? [json_decode($statement->snapshot, true, flags: JSON_THROW_ON_ERROR), (int) $statement->amount_cents, false]
             : $this->details($orders);
@@ -32,13 +31,12 @@ class Statements
                 }
             })->latest('id')->get() : collect();
         $paid = $receipts->whereNull('voided_at')->sum('amount_cents');
-        return view('portal', compact('receipts', 'paid', 'subject', 'period', 'name', 'statement', 'rows', 'amount', 'netAmount', 'taxAmount', 'pending') + ['page' => 'statement']);
+        return view('portal', compact('unitOnly', 'receipts', 'paid', 'subject', 'period', 'name', 'statement', 'rows', 'amount', 'netAmount', 'taxAmount', 'pending') + ['page' => 'statement']);
     }
 
     public function export(Request $request, string $subject)
     {
-        [$period, $name, $orders] = $this->context($request, $subject);
-        $statement = DB::table('statements')->where(compact('subject', 'period'))->first();
+        [$period, $name, $orders, $statement, $unitOnly] = $this->readContext($request, $subject);
         [$rows, $amount, $pending] = $statement
             ? [json_decode($statement->snapshot, true, flags: JSON_THROW_ON_ERROR), (int) $statement->amount_cents, false]
             : $this->details($orders);
@@ -69,7 +67,7 @@ class Statements
         $summary = [
             ['结算主体', $name],
             ['账期', $period],
-            ['状态', $statement ? ($statement->invoice_path ? '已开票' : '已确认') : '待核对'],
+            ['状态', $unitOnly ? '仅本单位明细' : ($statement ? ($statement->invoice_path ? '已开票' : '已确认') : '待核对')],
             [$pending ? '已计价含税部分（元）' : '应收含税合计（元）', $amount / 100],
             ['不含税合计（元）', $netAmount / 100],
             ['税额合计（元）', $taxAmount / 100],
@@ -78,8 +76,22 @@ class Statements
             '月度对账单-'.$period.'.xlsx')->deleteFileAfterSend();
     }
 
+    private function readContext(Request $request, string $subject): array
+    {
+        [$period, $name, $orders, $kind] = $this->context($request, $subject);
+        $unitOnly = $kind === 'entity' && $request->user()->role === 'unit_finance';
+        if ($unitOnly) {
+            // Group snapshots and receipts include other units, even after reassignment.
+            $orders->where('orders.unit_id', $request->user()->unit_id);
+            return [$period, $name, $orders, null, true];
+        }
+        $statement = DB::table('statements')->where(compact('subject', 'period'))->first();
+        return [$period, $name, $orders, $statement, false];
+    }
+
     public function confirm(Request $request, string $subject)
     {
+        abort_unless(in_array($request->user()->role, ['admin', 'finance'], true), 403);
         [$period, $name, $orders, $kind, $id] = $this->context($request, $subject);
         DB::transaction(function () use ($request, $subject, $period, $name, $orders, $kind, $id) {
             DB::table($kind === 'entity' ? 'billing_entities' : 'units')->lockForUpdate()->find($id);
@@ -112,6 +124,7 @@ class Statements
 
     public function reopen(Request $request, int $id)
     {
+        abort_unless(in_array($request->user()->role, ['admin', 'finance'], true), 403);
         $data = $request->validate(['reason' => 'required|string|max:200']);
         DB::transaction(function () use ($request, $id, $data) {
             $statement = DB::table('statements')->lockForUpdate()->find($id);
@@ -143,6 +156,7 @@ class Statements
 
     public function invoice(Request $request, int $id)
     {
+        abort_unless(in_array($request->user()->role, ['admin', 'finance'], true), 403);
         $data = $request->validate(['number' => 'required|string|max:80', 'amount' => 'required', 'pdf' => 'required|file|mimes:pdf|max:10240']);
         $invoiceAmount = \App\Services\Quantity::parse($data['amount']);
         $disk = Storage::disk('local');
@@ -173,6 +187,9 @@ class Statements
         $statement = DB::table('statements')->whereId($id)->first();
         abort_unless($statement, 404);
         $this->authorizeSubject($request, $statement->subject);
+        if ($request->user()->role === 'unit_finance') {
+            abort_unless($statement->subject === 'unit-'.$request->user()->unit_id, 403);
+        }
         $path = $statement->invoice_path;
         abort_unless($path && Storage::disk('local')->exists($path), 404);
         return Storage::disk('local')->download($path, '对账发票-'.$id.'.pdf');

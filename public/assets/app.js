@@ -31,10 +31,263 @@ document.addEventListener('keydown', event => {
     for (const pop of toolPops) pop.removeAttribute('open');
 });
 
-document.querySelectorAll('[data-confirm]').forEach(form =>
-    form.addEventListener('submit', event => {
-        if (!window.confirm(form.dataset.confirm)) event.preventDefault();
-    }));
+/* 悬浮 Toast 提示：自动淡出 + 手动关闭 */
+function dismissToast(toast) {
+    if (!toast || toast.dataset.closing === 'true') return;
+    toast.dataset.closing = 'true';
+    toast.classList.add('is-leaving');
+    window.setTimeout(() => toast.remove(), 220);
+}
+for (const toast of document.querySelectorAll('[data-toast]')) {
+    const ms = Number(toast.dataset.autohide || 0);
+    if (ms > 0) window.setTimeout(() => dismissToast(toast), ms);
+}
+document.addEventListener('click', event => {
+    const closeBtn = event.target.closest('[data-toast-close]');
+    if (closeBtn) dismissToast(closeBtn.closest('[data-toast]'));
+});
+
+/* 现代确认弹窗（替代原生 window.confirm） */
+const confirmModal = document.querySelector('[data-ui-confirm]');
+let pendingConfirmForm = null;
+function closeConfirmModal() {
+    if (!confirmModal) return;
+    confirmModal.dataset.open = 'false';
+    confirmModal.setAttribute('hidden', 'hidden');
+    pendingConfirmForm = null;
+}
+if (confirmModal) {
+    confirmModal.querySelector('[data-ui-confirm-cancel]')?.addEventListener('click', closeConfirmModal);
+    confirmModal.addEventListener('click', event => {
+        if (event.target === confirmModal) closeConfirmModal();
+    });
+    confirmModal.querySelector('[data-ui-confirm-ok]')?.addEventListener('click', () => {
+        const form = pendingConfirmForm;
+        closeConfirmModal();
+        if (!form) return;
+        form.dataset.confirmed = 'true';
+        form.requestSubmit ? form.requestSubmit() : form.submit();
+    });
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && confirmModal.dataset.open === 'true') closeConfirmModal();
+    });
+}
+document.addEventListener('submit', event => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || !form.dataset.confirm) return;
+    if (form.dataset.confirmed === 'true') {
+        delete form.dataset.confirmed;
+        return;
+    }
+    event.preventDefault();
+    if (!confirmModal) {
+        if (window.confirm(form.dataset.confirm)) {
+            form.dataset.confirmed = 'true';
+            form.submit();
+        }
+        return;
+    }
+    pendingConfirmForm = form;
+    const msgEl = confirmModal.querySelector('[data-ui-confirm-msg]');
+    if (msgEl) msgEl.textContent = form.dataset.confirm;
+    confirmModal.removeAttribute('hidden');
+    requestAnimationFrame(() => { confirmModal.dataset.open = 'true'; });
+    confirmModal.querySelector('[data-ui-confirm-ok]')?.focus();
+});
+
+/* 右侧滑出抽屉引擎（支持新增重置、行内数据回填、动态 Action、图片预览与密码必填切换） */
+function openDrawer(drawer, trigger) {
+    if (!drawer) return;
+    if (trigger?.dataset.drawerTitle) {
+        const heading = drawer.querySelector('.ui-drawer-head h3');
+        if (heading) heading.textContent = trigger.dataset.drawerTitle;
+    }
+    const form = drawer.querySelector('form');
+    if (form) {
+        if (trigger?.dataset.drawerAction) {
+            form.action = trigger.dataset.drawerAction;
+        } else if (trigger?.hasAttribute('data-drawer-reset') && form.dataset.defaultAction) {
+            form.action = form.dataset.defaultAction;
+        }
+        if (trigger?.hasAttribute('data-drawer-reset')) {
+            form.reset();
+            const idInput = form.querySelector('input[name="id"]');
+            if (idInput) idInput.value = '';
+        }
+        if (trigger?.dataset.drawerFill) {
+            try {
+                const data = JSON.parse(trigger.dataset.drawerFill);
+                for (const [key, val] of Object.entries(data)) {
+                    const field = form.elements.namedItem(key);
+                    if (!field) continue;
+                    if (field.type === 'checkbox') {
+                        field.checked = Boolean(val);
+                    } else if ('value' in field) {
+                        field.value = val ?? '';
+                        if (field.tagName === 'SELECT') {
+                            field.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
+                    }
+                }
+            } catch {}
+        }
+        if (trigger?.dataset.drawerPwdRequired !== undefined) {
+            const pwdInput = form.querySelector('input[name="account_password"]');
+            const pwdLabel = form.querySelector('[data-pwd-label]');
+            const req = trigger.dataset.drawerPwdRequired === '1';
+            if (pwdInput) {
+                pwdInput.required = req;
+                pwdInput.value = '';
+            }
+            if (pwdLabel) pwdLabel.textContent = req ? '初始密码' : '重设密码（选填，留空则不修改）';
+        }
+        if (trigger?.dataset.drawerLockRole !== undefined) {
+            const lock = trigger.dataset.drawerLockRole === '1';
+            for (const name of ['role', 'unit_id']) {
+                const sel = form.querySelector(`select[name="${name}"]`);
+                if (sel) sel.closest('label')?.toggleAttribute('hidden', lock);
+                if (sel) sel.disabled = lock;
+                const hid = form.querySelector(`input[type="hidden"][data-shadow="${name}"]`);
+                if (hid) {
+                    hid.disabled = !lock;
+                    if (lock && sel) hid.value = sel.value;
+                }
+            }
+        }
+        if (trigger?.dataset.drawerImage !== undefined) {
+            const imgBox = form.querySelector('[data-image-field]');
+            if (imgBox) {
+                const preview = imgBox.querySelector('[data-image-preview]');
+                const editBtn = imgBox.querySelector('[data-image-edit]');
+                const removeBtn = imgBox.querySelector('[data-image-remove]');
+                const removeInput = imgBox.querySelector('[data-image-remove-input]');
+                const fileInput = imgBox.querySelector('[data-image-input]');
+                const status = imgBox.querySelector('[data-image-status]');
+                const src = trigger.dataset.drawerImage || '';
+                if (fileInput) fileInput.value = '';
+                if (removeInput) removeInput.value = '0';
+                if (preview) {
+                    if (src) { preview.src = src; preview.hidden = false; }
+                    else { preview.removeAttribute('src'); preview.hidden = true; }
+                }
+                if (editBtn) editBtn.hidden = !src;
+                if (removeBtn) removeBtn.hidden = !src;
+                if (status) status.textContent = src ? '支持点击「裁剪 / 旋转」调整现有图片，或重新上传。' : 'JPG、PNG 或 WebP，选图后可在线裁剪、旋转并自动压缩。';
+            }
+        }
+    }
+    if (trigger?.dataset.drawerMeta !== undefined) {
+        const metaTarget = drawer.querySelector('[data-drawer-meta-target]');
+        if (metaTarget) metaTarget.textContent = trigger.dataset.drawerMeta;
+    }
+    if (trigger?.dataset.drawerJson !== undefined) {
+        const jsonTarget = drawer.querySelector('[data-drawer-json-target]');
+        if (jsonTarget) jsonTarget.textContent = trigger.dataset.drawerJson;
+    }
+    drawer.removeAttribute('hidden');
+    requestAnimationFrame(() => {
+        drawer.dataset.open = 'true';
+        const firstInput = drawer.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])');
+        firstInput?.focus({ preventScroll: true });
+    });
+}
+function closeDrawer(drawer) {
+    if (!drawer) return;
+    drawer.dataset.open = 'false';
+    window.setTimeout(() => {
+        if (drawer.dataset.open === 'false') drawer.setAttribute('hidden', 'hidden');
+    }, 220);
+}
+document.addEventListener('click', event => {
+    const opener = event.target.closest('[data-drawer-open]');
+    if (opener) {
+        event.preventDefault();
+        openDrawer(document.getElementById(opener.dataset.drawerOpen), opener);
+        return;
+    }
+    const closer = event.target.closest('[data-drawer-close]');
+    if (closer) {
+        closeDrawer(closer.closest('.ui-drawer'));
+    }
+});
+document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    for (const drawer of document.querySelectorAll('.ui-drawer[data-open="true"]')) {
+        closeDrawer(drawer);
+    }
+});
+
+/* 平滑无刷新局部切换（PJAX Zone：Tab / 分页 / GET 筛选） */
+let pjaxController = null;
+async function swapPjaxZone(zoneName, url, pushHistory) {
+    const zone = document.querySelector(`[data-pjax-zone="${zoneName}"]`);
+    if (!zone) { window.location.href = url; return; }
+    pjaxController?.abort();
+    const controller = new AbortController();
+    pjaxController = controller;
+    zone.classList.add('is-loading');
+    try {
+        const response = await fetch(url, {
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('PJAX failed');
+        const html = await response.text();
+        if (controller.signal.aborted) return;
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const nextZone = doc.querySelector(`[data-pjax-zone="${zoneName}"]`);
+        if (!nextZone) { window.location.href = url; return; }
+        zone.replaceWith(nextZone);
+        if (doc.title) document.title = doc.title;
+        if (pushHistory) history.pushState({ pjaxZone: zoneName }, '', url);
+    } catch (error) {
+        if (error.name !== 'AbortError') window.location.href = url;
+    } finally {
+        if (pjaxController === controller) pjaxController = null;
+    }
+}
+document.addEventListener('click', event => {
+    const link = event.target.closest('[data-pjax-zone] a[data-pjax], [data-pjax-zone] .pagination a');
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const zone = link.closest('[data-pjax-zone]');
+    if (!zone) return;
+    event.preventDefault();
+    swapPjaxZone(zone.dataset.pjaxZone, link.href, true);
+});
+document.addEventListener('submit', event => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-pjax-form')) return;
+    const zone = form.closest('[data-pjax-zone]');
+    if (!zone) return;
+    event.preventDefault();
+    const params = new URLSearchParams(new FormData(form));
+    const url = form.action + (params.toString() ? '?' + params.toString() : '');
+    swapPjaxZone(zone.dataset.pjaxZone, url, true);
+});
+window.addEventListener('popstate', event => {
+    const zoneName = event.state?.pjaxZone || document.querySelector('[data-pjax-zone]')?.dataset.pjaxZone;
+    if (zoneName && document.querySelector(`[data-pjax-zone="${zoneName}"]`)) {
+        swapPjaxZone(zoneName, window.location.href, false);
+    }
+});
+
+/* 全局 POST 表单防连点（带超时自解锁，避免弱网中断后永久锁死） */
+document.addEventListener('submit', event => {
+    if (event.defaultPrevented) return;
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || form.method.toLowerCase() !== 'post') return;
+    if (form.dataset.submitting === 'true') {
+        event.preventDefault();
+        return;
+    }
+    form.dataset.submitting = 'true';
+    window.setTimeout(() => { delete form.dataset.submitting; }, 15000);
+});
+window.addEventListener('pageshow', () => {
+    for (const form of document.querySelectorAll('form[data-submitting]')) {
+        delete form.dataset.submitting;
+    }
+});
 
 const catalog = document.querySelector('[data-catalog]');
 if (catalog) {
@@ -199,10 +452,17 @@ if (catalog) {
                 || (c.dataset.productSku && c.dataset.productSku.toLowerCase() === code.toLowerCase())
             );
             if (exact) {
+                if (collection !== 'all') chooseCollection('all');
+                if (category !== '') {
+                    category = '';
+                    for (const option of categories) option.setAttribute('aria-pressed', String(option.dataset.category === ''));
+                }
                 const qtyInput = exact.querySelector('[data-item]');
                 changeQuantity(qtyInput, 1);
                 searchInput.select();
                 filterCards();
+                catalog.querySelector('[data-selection-status]').textContent =
+                    `已扫码加购：${qtyInput.dataset.item}（当前 ${qtyInput.value} ${qtyInput.dataset.measure}）`;
                 return;
             }
         }
@@ -223,8 +483,8 @@ if (catalog) {
         if (event.target.matches('[data-item]')) updateList();
     });
     function changeQuantity(input, delta) {
-        const next = Number(input.value || 0) + delta;
-        input.value = Number(Math.min(999999.99, Math.max(0, next)).toFixed(2));
+        const next = Math.min(999999.99, Math.max(0, Number((Number(input.value || 0) + delta).toFixed(2))));
+        input.value = next > 0 ? String(next) : '';
         updateList();
     }
 
@@ -539,6 +799,7 @@ if (trendPicker) {
     const detail = document.querySelector('[data-trend-detail]');
     function showPoint(index) {
         const point = points[index];
+        if (!point) return;
         trendPicker.value = index;
         trendPicker.setAttribute('aria-valuetext', point.dataset.day);
         readout.textContent = point.dataset.day + ' · 订购 ' + point.dataset.ordered + ' · 实送 ' + point.dataset.delivered;
@@ -554,7 +815,7 @@ if (trendPicker) {
 }
 
 const adminModule = document.querySelector('.admin-module');
-if (adminModule) {
+if (adminModule && !adminModule.querySelector('.supplier-tabs, .settings-shortcuts, [data-pjax-zone]')) {
     const sections = [...adminModule.querySelectorAll(':scope > section')].filter(section => section.querySelector('h2'));
     if (sections.length >= 2) {
         const navigation = document.createElement('nav');
@@ -575,6 +836,7 @@ if (adminModule) {
 const recentOrders = document.querySelector('#recent [data-recent-content]');if (recentOrders) {
     const message = recentOrders.parentElement.querySelector('[data-recent-message]');
     let pending;
+    let lastQuery = location.search;
 
     async function loadRecent(url, pushHistory) {
         pending?.abort();
@@ -592,6 +854,7 @@ const recentOrders = document.querySelector('#recent [data-recent-content]');if 
             if (request.signal.aborted) return;
             const restoreFocus = recentOrders.contains(document.activeElement);
             recentOrders.innerHTML = html;
+            lastQuery = new URL(url, location.origin).search;
             if (pushHistory) history.pushState(null, '', url);
             if (restoreFocus) recentOrders.querySelector('[aria-current="page"]')?.focus({ preventScroll: true });
         } catch (error) {
@@ -612,7 +875,10 @@ const recentOrders = document.querySelector('#recent [data-recent-content]');if 
         event.preventDefault();
         loadRecent(tab.href, true);
     });
-    window.addEventListener('popstate', () => loadRecent(location.href, false));
+    window.addEventListener('popstate', () => {
+        if (location.search === lastQuery) return;
+        loadRecent(location.href, false);
+    });
 }
 
 /* 商品详情弹层：查看规格、常购次数，并直接写入订购数量 */
@@ -687,7 +953,8 @@ if (productModal) {
     productModal.querySelector('[data-product-modal-add]').addEventListener('click', () => {
         if (!activeCard) return;
         const target = activeCard.querySelector('[data-item]');
-        target.value = modalInput.value;
+        const num = Number(modalInput.value || 0);
+        target.value = num > 0 ? String(num) : '';
         target.dispatchEvent(new Event('input', { bubbles: true }));
         closeProductModal();
         target.focus();
@@ -696,3 +963,143 @@ if (productModal) {
         if (event.key === 'Escape' && productModal.dataset.open === 'true') closeProductModal();
     });
 }
+
+/* 配送列表：全选本页可打印送货单 + 空选拦截（事件委托，兼容 PJAX 局部刷新） */
+function syncPrintSelection() {
+    const printForm = document.getElementById('delivery-print-selection');
+    if (!printForm) return;
+    const selectAll = document.querySelector('[data-select-all-print]');
+    const boxes = [...document.querySelectorAll('input[type="checkbox"][form="delivery-print-selection"]')];
+    const printBtn = printForm.querySelector('button');
+    if (selectAll) selectAll.disabled = boxes.length === 0;
+    const checkedCount = boxes.filter(b => b.checked).length;
+    if (printBtn) {
+        printBtn.textContent = checkedCount > 0 ? `批量打印所选送货单（${checkedCount}）` : '批量打印所选送货单';
+    }
+    if (selectAll && boxes.length > 0) {
+        selectAll.checked = checkedCount === boxes.length;
+        selectAll.indeterminate = checkedCount > 0 && checkedCount < boxes.length;
+    }
+}
+document.addEventListener('change', event => {
+    const target = event.target;
+    if (target.matches('[data-select-all-print]')) {
+        for (const box of document.querySelectorAll('input[type="checkbox"][form="delivery-print-selection"]')) {
+            box.checked = target.checked;
+        }
+        syncPrintSelection();
+    } else if (target.matches('input[type="checkbox"][form="delivery-print-selection"]')) {
+        syncPrintSelection();
+    }
+});
+document.addEventListener('submit', event => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || form.id !== 'delivery-print-selection') return;
+    const boxes = [...document.querySelectorAll('input[type="checkbox"][form="delivery-print-selection"]')];
+    if (!boxes.some(b => b.checked)) {
+        event.preventDefault();
+        window.alert('请先勾选至少一张需要打印的送货单。');
+    }
+});
+syncPrintSelection();
+
+/* 订单详情：实送数量小于订购数量时联动少送处理必填与高亮 */
+for (const actualInput of document.querySelectorAll('[data-actual-input]')) {
+    const shortageSelect = document.querySelector(`[data-shortage-select="${actualInput.dataset.actualInput}"]`);
+    if (!shortageSelect) continue;
+    const emptyOption = shortageSelect.querySelector('option[value=""]');
+
+    function syncShortage() {
+        const req = Math.round(Number(actualInput.dataset.requested || 0) * 100);
+        const act = actualInput.value === '' ? req : Math.round(Number(actualInput.value) * 100);
+        const isShort = act < req;
+        shortageSelect.required = isShort;
+        if (emptyOption) emptyOption.disabled = isShort;
+        if (!isShort) {
+            shortageSelect.value = '';
+            shortageSelect.classList.remove('needs-choice');
+        } else {
+            shortageSelect.classList.toggle('needs-choice', shortageSelect.value === '');
+        }
+    }
+
+    actualInput.addEventListener('input', syncShortage);
+    shortageSelect.addEventListener('change', () => {
+        if (shortageSelect.required) {
+            shortageSelect.classList.toggle('needs-choice', shortageSelect.value === '');
+        }
+    });
+    syncShortage();
+}
+
+/* 全站新版本静默检测：发现服务器发版后弹出「立即刷新」卡片 */
+(() => {
+    const initialBuild = document.body.dataset.appBuild;
+    if (!initialBuild) return;
+    let lastCheckedAt = Date.now();
+    let dismissedBuild = '';
+    let activePrompt = null;
+
+    function showUpdatePrompt(info) {
+        if (activePrompt || dismissedBuild === info.build) return;
+        const card = document.createElement('div');
+        card.className = 'update-prompt no-print';
+        card.setAttribute('role', 'status');
+        card.setAttribute('aria-live', 'polite');
+
+        const title = document.createElement('strong');
+        title.textContent = `发现系统新版本 V${info.version}`;
+        const desc = document.createElement('p');
+        desc.textContent = info.notes ? info.notes : '服务器已完成更新，刷新页面即可使用最新功能与界面。';
+
+        const actions = document.createElement('div');
+        actions.className = 'update-prompt-actions';
+
+        const laterBtn = document.createElement('button');
+        laterBtn.type = 'button';
+        laterBtn.className = 'button';
+        laterBtn.textContent = '稍后提醒';
+        laterBtn.addEventListener('click', () => {
+            dismissedBuild = info.build;
+            card.remove();
+            activePrompt = null;
+        });
+
+        const refreshBtn = document.createElement('button');
+        refreshBtn.type = 'button';
+        refreshBtn.className = 'primary';
+        refreshBtn.textContent = '立即刷新';
+        refreshBtn.addEventListener('click', () => {
+            refreshBtn.disabled = true;
+            refreshBtn.textContent = '正在刷新…';
+            window.location.reload();
+        });
+
+        actions.append(laterBtn, refreshBtn);
+        card.append(title, desc, actions);
+        document.body.append(card);
+        activePrompt = card;
+    }
+
+    async function checkAppVersion() {
+        lastCheckedAt = Date.now();
+        try {
+            const res = await fetch('/app-version?_=' + lastCheckedAt, {
+                cache: 'no-store',
+                headers: { Accept: 'application/json' },
+            });
+            if (!res.ok) return;
+            const info = await res.json();
+            if (info && info.build && info.build !== initialBuild) {
+                showUpdatePrompt(info);
+            }
+        } catch {}
+    }
+
+    window.setInterval(checkAppVersion, 60000);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && Date.now() - lastCheckedAt > 30000) {
+            checkAppVersion();
+        }
+    });
+})();

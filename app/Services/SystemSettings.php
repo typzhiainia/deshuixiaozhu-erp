@@ -111,6 +111,12 @@ class SystemSettings
 
         $merged = [
             'industry_preset' => $presetKey,
+            'company_name' => self::str($stored, 'company_name', (string) config('app.name')),
+            'company_logo' => self::str($stored, 'company_logo', ''),
+            'welcome_title' => self::str($stored, 'welcome_title', '您好，管理员'),
+            'welcome_subtitle' => isset($stored['welcome_subtitle']) ? trim((string) $stored['welcome_subtitle']) : '',
+            'login_tip' => self::str($stored, 'login_tip', '请使用采购单位或管理员账号登录。'),
+            'login_points' => self::list($stored, 'login_points', self::defaultLoginPoints()),
             'catalog_title' => self::str($stored, 'catalog_title', $base['catalog_title']),
             'catalog_subtitle' => self::str($stored, 'catalog_subtitle', $base['catalog_subtitle']),
             'catalog_tags' => self::list($stored, 'catalog_tags', $base['catalog_tags']),
@@ -137,11 +143,36 @@ class SystemSettings
         return self::all()[$key] ?? null;
     }
 
+    public static function logoUrl(?string $path = null): ?string
+    {
+        $logo = $path !== null ? trim($path) : (string) self::get('company_logo');
+        if ($logo === '' || !str_starts_with($logo, 'brand-assets/')) {
+            return null;
+        }
+        return '/brand-assets/'.basename($logo);
+    }
+
+    public static function defaultLoginPoints(): array
+    {
+        return [
+            '专属客户价 · 一站式在线订货',
+            '多仓协同 · 库存批次可追溯',
+            '灵活配送 · 进度实时跟踪',
+            '对公结算 · 月度统一对账',
+        ];
+    }
+
     public static function defaultsFor(string $presetKey): array
     {
         $preset = self::PRESETS[$presetKey] ?? self::PRESETS['general'];
         return [
             'industry_preset' => isset(self::PRESETS[$presetKey]) ? $presetKey : 'general',
+            'company_name' => (string) config('app.name'),
+            'company_logo' => '',
+            'welcome_title' => '您好，管理员',
+            'welcome_subtitle' => '',
+            'login_tip' => '请使用采购单位或管理员账号登录。',
+            'login_points' => self::defaultLoginPoints(),
             'catalog_title' => $preset['catalog_title'],
             'catalog_subtitle' => $preset['catalog_subtitle'],
             'catalog_tags' => $preset['catalog_tags'],
@@ -173,8 +204,16 @@ class SystemSettings
     public static function applyPreset(string $presetKey): array
     {
         $defaults = self::defaultsFor($presetKey);
+        unset(
+            $defaults['company_name'],
+            $defaults['company_logo'],
+            $defaults['welcome_title'],
+            $defaults['welcome_subtitle'],
+            $defaults['login_tip'],
+            $defaults['login_points']
+        );
         self::save($defaults);
-        return $defaults;
+        return self::all();
     }
 
     public static function parseLineOrCommaList(string $raw, int $maxItems = 30, int $maxItemLen = 40): array

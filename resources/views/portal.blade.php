@@ -7,7 +7,7 @@ $canSeePrices = $user?->canSeePrices();
 $canReadInvoices = $user?->canReadInvoices();
 $roleLabel = \App\Models\User::STAFF_ROLES[$role] ?? ($admin?'管理员端':'单位采购端');
 $status=['submitted'=>'已下单','delivered'=>'已完成','cancelled'=>'已撤单','dispatching'=>'配送中'];
-$titles=['updates'=>'版本更新','inventory'=>'进销存','management'=>'经营驾驶舱','finance'=>'应付及费用','admin-order'=>'代客下单','dashboard'=>'工作台','login'=>'账号登录','catalog'=>'商品采购','plans'=>'采购计划','deliveries'=>'配送管理','upstream'=>'供应商管理','statistics'=>'采购统计','orders'=>'订单管理','detail'=>'订货详情','summary'=>'采购汇总','manage'=>'基础设置','accounts'=>'月度账款','supplier'=>'供货管理','statement'=>'月度对账单','invoices'=>$admin?'发票管理':'我的发票'];
+$titles=['updates'=>'版本更新','inventory'=>'进销存','management'=>'经营驾驶舱','finance'=>'应付及费用','admin-order'=>'代客下单','dashboard'=>'工作台','login'=>'账号登录','catalog'=>'商品采购','plans'=>'采购计划','deliveries'=>'配送管理','upstream'=>'供应商管理','statistics'=>'采购统计','orders'=>'订单管理','detail'=>'订货详情','summary'=>'采购汇总','manage'=>'基础设置','accounts'=>'对账结算','supplier'=>'合同与追溯','statement'=>'月度对账单','invoices'=>$admin?'发票管理':'我的发票'];
 $navIcons=[
 '版本更新'=>'<path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6M12 16V8m-3 3 3-3 3 3"/>',
 '经营驾驶舱'=>'<path d="M4 18V8"/><path d="M9 18V5"/><path d="M14 18v-7"/><path d="M19 18v-4"/><path d="M2 18h20"/>',
@@ -65,17 +65,20 @@ $isActive=function(string $path,array $options)use($page,$admin){
     if ($path==='/orders' && request('status')) return false;
     return true;
 };
+$brandName = $workspace['brand']['name'] ?? config('app.name');
+$brandLogo = $workspace['brand']['logo'] ?? null;
+$buildInfo = $page !== 'login' ? \App\Http\Controllers\UpdateController::currentBuildInfo() : ['version' => '', 'build' => ''];
 @endphp
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ $titles[$page] }} · {{ config('app.name') }}</title><link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/app.css?v=26"><script src="/assets/app.js?v=14" defer></script></head>
-<body class="{{ $page==='login'?'login-page':($admin?'admin-page':'buyer-page') }}{{ $page==='catalog'?' catalog-page':'' }}">
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ $titles[$page] }} · {{ $brandName }}</title><link rel="icon" href="{{ $brandLogo ?: '/assets/favicon.svg' }}"@if(!$brandLogo) type="image/svg+xml"@endif><link rel="stylesheet" href="/assets/app.css?v=32"><script src="/assets/app.js?v=19" defer></script></head>
+<body class="{{ $page==='login'?'login-page':($admin?'admin-page':'buyer-page') }}{{ $page==='catalog'?' catalog-page':'' }}"@if($page!=='login') data-app-version="{{ $buildInfo['version'] }}" data-app-build="{{ $buildInfo['build'] }}"@endif>
 @if($page==='login')
 @include('portal-pages.login')
 @else
 <aside class="workspace-sidebar" aria-label="系统导航">
 <a class="brand" href="/">
-<span class="brand-logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19.5C5 9.8 12 4.2 20.5 4.2c0 8.3-5.3 15.3-15.5 15.3z"/><path d="M5 19.5c3-6.3 7.2-10.4 12.5-12.5"/></svg></span>
-<span class="brand-text"><strong>{{ config('app.name') }}</strong><small>{{ $roleLabel }}</small></span>
+<span @class(['brand-logo', 'has-image' => (bool) $brandLogo])>@if($brandLogo)<img src="{{ $brandLogo }}" alt="{{ $brandName }}">@else<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19.5C5 9.8 12 4.2 20.5 4.2c0 8.3-5.3 15.3-15.5 15.3z"/><path d="M5 19.5c3-6.3 7.2-10.4 12.5-12.5"/></svg>@endif</span>
+<span class="brand-text"><strong>{{ $brandName }}</strong><small>{{ $roleLabel }}</small></span>
 </a>
 <nav class="nav-groups" aria-label="主导航">
 @foreach($navGroups as $group)
@@ -120,7 +123,7 @@ $isActive=function(string $path,array $options)use($page,$admin){
 </aside>
 <header class="workspace-header">
 <div class="workspace-title">
-<span class="title-main">{{ config('app.name') }}</span>
+<span class="title-main">{{ $brandName }}</span>
 <svg class="title-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
 <span class="title-sub">{{ trim(($workspace['unit'] ?? '').' '.$roleLabel) }}</span>
 </div>
@@ -178,8 +181,22 @@ $isActive=function(string $path,array $options)use($page,$admin){
 </div>
 </header>
 <main @class(['shell','admin-module'=>$admin && $page!=='dashboard'])>
-@if(session('message'))<div class="alert" role="status">{{ session('message') }}</div>@endif
-@if($errors->any())<div class="alert error" role="alert">@foreach($errors->all() as $error)<div>{{ $error }}</div>@endforeach</div>@endif
+<div class="toast-stack no-print" data-toast-stack aria-live="polite">
+@if(session('message'))
+<div class="toast toast-success" role="status" data-toast data-autohide="4500">
+    <span class="toast-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.4 2.4 4.8-5.2"/></svg></span>
+    <div class="toast-body">{{ session('message') }}</div>
+    <button type="button" class="toast-close" data-toast-close aria-label="关闭提示">×</button>
+</div>
+@endif
+@if($errors->any())
+<div class="toast toast-error" role="alert" data-toast>
+    <span class="toast-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></svg></span>
+    <div class="toast-body">@foreach($errors->all() as $error)<div>{{ $error }}</div>@endforeach</div>
+    <button type="button" class="toast-close" data-toast-close aria-label="关闭提示">×</button>
+</div>
+@endif
+</div>
 
 @if($page==='catalog')
 @include('portal-pages.catalog')
@@ -218,5 +235,15 @@ $isActive=function(string $path,array $options)use($page,$admin){
 @include('portal-pages.manage')
 @endif
 </main>
+<div class="ui-confirm" data-ui-confirm hidden role="alertdialog" aria-modal="true" aria-labelledby="ui-confirm-title">
+    <div class="ui-confirm-card">
+        <h3 id="ui-confirm-title">确认操作</h3>
+        <p data-ui-confirm-msg></p>
+        <div class="ui-confirm-actions">
+            <button type="button" class="button" data-ui-confirm-cancel>取消</button>
+            <button type="button" class="primary" data-ui-confirm-ok>确认继续</button>
+        </div>
+    </div>
+</div>
 @endif
 </body></html>

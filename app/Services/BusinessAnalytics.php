@@ -290,7 +290,7 @@ class BusinessAnalytics
 
         $alerts = [];
         foreach ($stocks as $pid => $item) {
-            $avgCost = (int) round($item->balance_cents * 100 / $item->balance);
+            $avgCost = self::avgCostCents((int) $item->balance_cents, (int) $item->balance);
             $sell = $item->price_cents === null
                 ? null
                 : self::netOf((int) $item->price_cents, (int) ($item->tax_rate_bp ?? 0));
@@ -309,11 +309,19 @@ class BusinessAnalytics
         }
 
         $today = today()->toDateString();
+        $latestContracts = DB::table('contract_prices')
+            ->whereIn('product_id', $stocks->keys()->all())
+            ->where('effective_on', '<=', $today)
+            ->groupBy('unit_id', 'product_id')
+            ->selectRaw('unit_id, product_id, MAX(effective_on) as max_effective_on');
+
         $contracts = DB::table('contract_prices as c')
+            ->joinSub($latestContracts, 'lc', function ($join) {
+                $join->on('lc.unit_id', '=', 'c.unit_id')
+                    ->on('lc.product_id', '=', 'c.product_id')
+                    ->on('lc.max_effective_on', '=', 'c.effective_on');
+            })
             ->join('units as u', 'u.id', '=', 'c.unit_id')
-            ->whereIn('c.product_id', $stocks->keys()->all())
-            ->where('c.effective_on', '<=', $today)
-            ->orderByDesc('c.effective_on')
             ->select('c.unit_id', 'c.product_id', 'c.price_cents', 'u.name as unit_name')
             ->get();
 
@@ -325,7 +333,7 @@ class BusinessAnalytics
 
             $item = $stocks->get($c->product_id);
             if (!$item) continue;
-            $avgCost = (int) round($item->balance_cents * 100 / $item->balance);
+            $avgCost = self::avgCostCents((int) $item->balance_cents, (int) $item->balance);
             $sell = self::netOf((int) $c->price_cents, (int) ($item->tax_rate_bp ?? 0));
             if ($sell < $avgCost) {
                 $alerts[] = [
@@ -349,7 +357,7 @@ class BusinessAnalytics
                     if ($item->price_cents === null || isset($seen[$u->id.'-'.$pid])) continue;
                     $gross = Pricing::resolve((int) $item->price_cents, null, $bp);
                     $sell = $gross === null ? null : self::netOf($gross, (int) ($item->tax_rate_bp ?? 0));
-                    $avgCost = (int) round($item->balance_cents * 100 / $item->balance);
+                    $avgCost = self::avgCostCents((int) $item->balance_cents, (int) $item->balance);
                     if ($sell !== null && $sell < $avgCost) {
                         $alerts[] = [
                             'product_id' => (int) $pid,
@@ -368,6 +376,15 @@ class BusinessAnalytics
 
         usort($alerts, fn ($a, $b) => $b['diff_cents'] <=> $a['diff_cents']);
         return array_slice($alerts, 0, 30);
+    }
+
+    /**
+     * 按移动加权平均整数口径计算单位库存均价（分），与 Inventory::share 保持一致。
+     */
+    private static function avgCostCents(int $balanceCents, int $balance): int
+    {
+        return intdiv($balanceCents, $balance) * 100
+            + intdiv(($balanceCents % $balance) * 100 + intdiv($balance, 2), $balance);
     }
 
     /**

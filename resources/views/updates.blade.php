@@ -1,70 +1,132 @@
 @php
 $source = $channel === 'github' ? 'GitHub' : config('updates.server');
-$current = config('updates.version');
-$newer = $latest && version_compare($latest['version'],$current,'>');
-$ready = $newer && !empty($latest['digest']) && $latest['ready'] && !in_array(false,$checks,true);
+$current = $buildInfo['version'] ?? config('updates.version');
+$newer = $latest && version_compare($latest['version'], $current, '>');
 @endphp
 <div class="page-head">
-    <div><h1>版本更新</h1><p>当前版本 V{{ $current }} · 更新源 {{ $source }}</p></div>
-    <form method="post" action="/admin/updates/check">@csrf
-        <label>更新源<select name="channel" @disabled($pending)>
-            <option value="official" @selected($channel==='official')>官方更新源</option>
-            <option value="github" @selected($channel==='github')>GitHub</option>
-        </select></label>
-        <button class="primary" @disabled($pending)>检查更新</button></form>
+    <div>
+        <h1>版本更新</h1>
+        <p>当前为服务器统一发版模式：服务器代码更新或推送发版提醒后，在线用户将自动收到「立即刷新」弹窗。</p>
+    </div>
+    <div class="page-head-actions">
+        <button type="button" class="primary"
+                data-drawer-open="drawer-publish-notice"
+                data-drawer-title="推送新版本刷新提醒">+ 推送更新弹窗</button>
+    </div>
 </div>
-@if($pending)
-<section class="panel" role="status">
-    <h2>{{ $pending['tag'] }} · {{ $pending['stage'] }}</h2>
-    <p>升级期间可能短暂暂停访问。关闭页面不会取消任务。</p>
-    <p id="update-progress">正在等待服务器返回进度…</p>
-    <script>
-    setInterval(async () => {
-        try {
-            const response = await fetch('/admin/updates',{cache:'no-store'});
-            if (response.status === 503) {
-                document.getElementById('update-progress').textContent='系统维护中，正在备份、迁移或验证数据。';
-            } else if (response.ok) location.reload();
-        } catch {}
-    }, 5000);
-    </script>
+
+<section class="saas-kpi-grid" aria-label="系统版本状态">
+    <div class="saas-kpi-card is-accent">
+        <span>当前运行版本</span>
+        <strong>V{{ $current }}</strong>
+        <small>构建指纹 {{ $buildInfo['build'] ?? '—' }}</small>
+    </div>
+    <div class="saas-kpi-card">
+        <span>在线端更新检测</span>
+        <strong class="is-positive">自动检测中</strong>
+        <small>每 60 秒及切回标签页时静默检查</small>
+    </div>
+    <div class="saas-kpi-card">
+        <span>最近推送时间</span>
+        <strong>{{ !empty($notice['published_at']) ? \Illuminate\Support\Str::limit($notice['published_at'], 16, '') : '暂未推送' }}</strong>
+        <small>{{ !empty($notice['actor']) ? '操作人：'.$notice['actor'] : '更新代码后自动生效' }}</small>
+    </div>
+    <div class="saas-kpi-card">
+        <span>远程发行版（{{ $source }}）</span>
+        <strong>{{ $latest ? ($newer ? '发现 '.$latest['tag'] : '已是最新') : '未检查' }}</strong>
+        <small>{{ $latest ? '检查于 '.$latest['checked'] : '可同步查看发行说明' }}</small>
+    </div>
 </section>
-@endif
+
 <section class="panel">
-    <h2>{{ !$latest ? '尚未检查' : ($newer ? '发现新版本 '.$latest['tag'] : '当前版本无需更新') }}</h2>
-    @if($latest)
-        <p>正式版 {{ $latest['tag'] }} · 检查时间 {{ $latest['checked'] }}</p>
-        <div style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:18rem;overflow:auto">{{ $latest['notes'] ?: '本次发布没有附加说明。' }}</div>
-        @if($newer && !$ready && (empty($latest['digest']) || !$latest['ready']))<p>该版本尚未提供更新包或有效的 SHA-256 摘要，无法在线安装。</p>@endif
+    <header class="panel-head-row">
+        <div>
+            <h2>在线发版工作流</h2>
+            <p class="panel-sub">当你在服务器拉取新代码或修改前端资源后，在线用户的浏览器会在 60 秒内弹出「系统已更新，立即刷新」提示，无需人工清理缓存。</p>
+        </div>
+        <button type="button" class="button"
+                data-drawer-open="drawer-publish-notice"
+                data-drawer-title="推送新版本刷新提醒">立即推送更新提醒</button>
+    </header>
+    @if(!empty($notice['notes']))
+        <div class="drawer-tip" style="margin-top:4px">
+            <strong>当前发版公告（V{{ $notice['version'] }}）：</strong>{{ $notice['notes'] }}
+        </div>
     @else
-        <p>点击「检查更新」读取当前更新源的最新正式版。系统不会自动安装。</p>
+        <p class="muted" style="font-size:13.5px;margin:0">提示：如果你希望更新后主动向所有在线员工和客户展示本次更新内容，点击右上角「+ 推送更新弹窗」填写简要说明即可。</p>
     @endif
-    @if($channel==='github')<p><a href="https://github.com/{{ config('updates.repository') }}/releases" target="_blank" rel="noopener">查看发行记录 ↗</a></p>@else<p>安装统计{{ config('updates.telemetry') ? '已开启，每日发送随机实例标识与版本号' : '已关闭' }}。</p>@endif
 </section>
+
 <section class="panel">
-    <h2>升级前检查</h2>
-    <div class="table-wrap"><table><tbody>
-    @foreach($checks as $name=>$ok)
-        <tr><td>{{ $name }}</td><td style="color:{{ $ok?'#08623e':'#964700' }}">{{ $ok?'通过':'待处理' }}</td></tr>
-    @endforeach
-    </tbody></table></div>
-    @if(in_array(false,$checks,true))
-        <p>请按安装指南配置升级目录和每分钟调度任务。未启用在线升级时，仍可手动更新。</p>
+    <header class="panel-head-row">
+        <div>
+            <h2>{{ !$latest ? '远程发行说明' : ($newer ? '远程发现新版本 '.$latest['tag'] : '远程发行说明 · 已是最新') }}</h2>
+            <p class="panel-sub">当前更新源：{{ $source }}{{ $latest ? ' · 检查时间 '.$latest['checked'] : '' }}</p>
+        </div>
+        <form method="post" action="/admin/updates/check" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">@csrf
+            <select name="channel" aria-label="更新源" style="width:auto;min-width:130px;height:36px;min-height:36px">
+                <option value="official" @selected($channel==='official')>官方更新源</option>
+                <option value="github" @selected($channel==='github')>GitHub</option>
+            </select>
+            <button class="button">同步发行说明</button>
+        </form>
+    </header>
+    @if($latest)
+        <div class="log-content log-content-full">{{ $latest['notes'] ?: '本次发布没有附加说明。' }}</div>
+    @else
+        <p class="muted" style="font-size:13.5px">点击右侧「同步发行说明」可查看最新发行日志。</p>
     @endif
-    @if($ready && !$pending)
-    <form class="stack" method="post" action="/admin/updates/install">@csrf
-        <input type="hidden" name="channel" value="{{ $channel }}">
-        <input type="hidden" name="tag" value="{{ $latest['tag'] }}">
-        <label>管理员密码<input type="password" autocomplete="current-password" required name="current_password"></label>
-        <label><input type="checkbox" name="confirm" value="1" required> 已安排维护时间并暂停外部写入，同意备份后升级。</label>
-        <button class="primary">从 {{ $source }} 升级到 {{ $latest['tag'] }}</button>
-    </form>
+    @if($channel==='github')
+        <p style="margin-top:10px;font-size:13px"><a href="https://github.com/{{ config('updates.repository') }}/releases" target="_blank" rel="noopener">前往 GitHub Releases 查看全部发行记录 ↗</a></p>
     @endif
 </section>
-<section class="panel"><h2>更新记录</h2>
-<div class="table-wrap"><table>
-<thead><tr><th>结束时间</th><th>版本</th><th>操作人</th><th>结果</th><th>备份编号</th></tr></thead>
-<tbody>@forelse($history as $row)
-<tr><td>{{ $row['finished'] }}</td><td>V{{ $row['from'] }} → {{ $row['tag'] }}</td><td>#{{ $row['actor'] }}</td><td>{{ $row['stage'] }}@if(isset($row['detail']))<br><small>{{ $row['detail'] }}</small>@endif</td><td>{{ $row['backup'] ?? '—' }}</td></tr>
-@empty<tr><td colspan="5">暂无升级记录。</td></tr>@endforelse</tbody>
-</table></div></section>
+
+<section class="panel">
+    <header class="panel-head-row">
+        <div>
+            <h2>发版与推送记录</h2>
+            <p class="panel-sub">记录向在线端推送的版本更新通知。</p>
+        </div>
+    </header>
+    <div class="table-wrap"><table>
+        <thead><tr><th>推送时间</th><th>版本</th><th>操作人</th><th>状态</th><th>更新说明</th></tr></thead>
+        <tbody>
+        @forelse($history as $row)
+            <tr>
+                <td>{{ $row['finished'] ?? '—' }}</td>
+                <td><strong>{{ $row['tag'] ?? '—' }}</strong> <small class="muted">(原 V{{ $row['from'] ?? $current }})</small></td>
+                <td>{{ $row['actor'] ?? '—' }}</td>
+                <td><span class="tag delivered">{{ $row['stage'] ?? '已推送' }}</span></td>
+                <td class="muted">{{ $row['detail'] ?? '—' }}</td>
+            </tr>
+        @empty
+            <tr><td colspan="5">暂无发版推送记录。</td></tr>
+        @endforelse
+        </tbody>
+    </table></div>
+</section>
+
+<div class="ui-drawer" id="drawer-publish-notice" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-pub-title">
+    <div class="ui-drawer-backdrop" data-drawer-close></div>
+    <div class="ui-drawer-panel">
+        <header class="ui-drawer-head">
+            <h3 id="drawer-pub-title">推送新版本刷新提醒</h3>
+            <button type="button" class="ui-drawer-close" data-drawer-close aria-label="关闭">×</button>
+        </header>
+        <form method="post" action="/admin/updates/notice" class="ui-drawer-body">@csrf
+            <div class="ui-drawer-fields">
+                <p class="drawer-tip">提交后，所有正在使用系统的管理员、配送员和采购单位浏览器将在 60 秒内弹出「系统已更新 · 立即刷新」提示。</p>
+                <label>发布版本号
+                    <input name="version" required maxlength="30" value="{{ old('version', $current) }}" placeholder="如：1.3.5">
+                </label>
+                <label>更新内容简述（将展示在用户弹窗中，选填）
+                    <textarea name="notes" rows="3" maxlength="300" placeholder="如：优化了对账单导出速度与订单列表体验">{{ old('notes', $notice['notes'] ?? '') }}</textarea>
+                </label>
+            </div>
+            <footer class="ui-drawer-foot">
+                <button type="button" class="button" data-drawer-close>取消</button>
+                <button class="primary">立即推送提醒</button>
+            </footer>
+        </form>
+    </div>
+</div>

@@ -82,10 +82,10 @@ use App\Services\SystemSettings;
 @if($line->requested>0 || $editable)
 <tr><td data-label="商品">{{ $line->name }}@if(!empty($line->sku))<br><small class="muted">{{ $line->sku }}</small>@endif</td><td data-label="规格">{{ $line->spec }}</td>
 <td data-label="订购数量">@if($editable)<input class="small-input" aria-label="{{ $line->name }}订购数量" type="number" inputmode="decimal" min="0" max="999999.99" step="0.01" required name="items[{{ $line->id }}]" value="{{ old('items.'.$line->id,Quantity::show($line->requested)) }}">@else{{ Quantity::show($line->requested) }}@endif {{ $line->measure }}</td>
-<td data-label="实送数量">@if($deliverable)<input class="small-input no-print" aria-label="{{ $line->name }}实送数量" type="number" inputmode="decimal" min="0" max="999999.99" step="0.01" required name="items[{{ $line->id }}]" value="{{ old('items.'.$line->id,Quantity::show($line->actual??$line->requested)) }}"><span class="print-only">{{ $line->actual===null?'________':Quantity::show($line->actual) }}</span>@else{{ $line->actual===null?'—':Quantity::show($line->actual) }}@endif</td>
+<td data-label="实送数量">@if($deliverable)<input class="small-input no-print" aria-label="{{ $line->name }}实送数量" type="number" inputmode="decimal" min="0" max="999999.99" step="0.01" required name="items[{{ $line->id }}]" data-actual-input="{{ $line->id }}" data-requested="{{ Quantity::show($line->requested) }}" value="{{ old('items.'.$line->id,Quantity::show($line->actual??$line->requested)) }}"><span class="print-only">{{ $line->actual===null?'________':Quantity::show($line->actual) }}</span>@else{{ $line->actual===null?'—':Quantity::show($line->actual) }}@endif</td>
 @if($deliverable || $order->status==='delivered')
 <td data-label="少送处理">@if($deliverable)
-<select name="shortages[{{ $line->id }}]" aria-label="{{ $line->name }}少送处理">
+<select name="shortages[{{ $line->id }}]" aria-label="{{ $line->name }}少送处理" data-shortage-select="{{ $line->id }}">
 <option value="">足量交付</option>
 <option value="close" @selected(old('shortages.'.$line->id,$line->shortage_action)==='close')>少送结清</option>
 <option value="resend" @selected(old('shortages.'.$line->id,$line->shortage_action)==='resend')>次日补发</option>

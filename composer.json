@@ -1,6 +1,6 @@
 {
   "name": "qinghe/procurement",
-  "description": "Institutional vegetable ordering and consolidated procurement",
+  "description": "Open-source B2B ordering, inventory, and consolidated procurement ERP (得水小筑 ERP)",
   "type": "project",
   "require": {
     "php": "^8.3",

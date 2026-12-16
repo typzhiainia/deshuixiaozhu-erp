@@ -128,6 +128,86 @@ class SetupController
         return redirect('/admin/manage#settings')->with('message', '系统与行业配置已保存。');
     }
 
+    public function saveBranding(Request $request)
+    {
+        $data = $request->validate([
+            'company_name' => 'required|string|max:40',
+            'welcome_title' => 'required|string|max:60',
+            'welcome_subtitle' => 'nullable|string|max:180',
+            'login_tip' => 'required|string|max:120',
+            'login_points' => 'nullable|string|max:400',
+            'remove_logo' => 'nullable|boolean',
+            'logo' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:2048|dimensions:max_width=2048,max_height=2048',
+        ]);
+
+        $removeLogo = $request->boolean('remove_logo');
+        $loginPoints = SystemSettings::parseLineOrCommaList((string) ($data['login_points'] ?? ''), 4, 40);
+        if (!$loginPoints) {
+            $loginPoints = SystemSettings::defaultLoginPoints();
+        }
+
+        $payload = [
+            'company_name' => trim($data['company_name']),
+            'welcome_title' => trim($data['welcome_title']),
+            'welcome_subtitle' => trim((string) ($data['welcome_subtitle'] ?? '')),
+            'login_tip' => trim($data['login_tip']),
+            'login_points' => $loginPoints,
+        ];
+
+        $disk = Storage::disk('local');
+        $previous = (string) SystemSettings::get('company_logo');
+        $newPath = null;
+
+        if ($file = $request->file('logo')) {
+            $newPath = $file->storeAs('brand-assets', Str::uuid().'.'.$file->extension(), 'local');
+            if (!$newPath) {
+                throw ValidationException::withMessages(['logo' => 'Logo 保存失败，请重试。']);
+            }
+            $payload['company_logo'] = $newPath;
+        } elseif ($removeLogo) {
+            $payload['company_logo'] = '';
+        }
+
+        try {
+            DB::transaction(function () use ($payload, $request, $newPath, $removeLogo) {
+                SystemSettings::save($payload);
+                OperationLog::record($request->user()->id, '更新企业信息与品牌', $payload['company_name'], [
+                    '企业名称' => $payload['company_name'],
+                    '欢迎标题' => $payload['welcome_title'],
+                    '更新Logo' => $newPath !== null,
+                    '恢复默认Logo' => $removeLogo && $newPath === null,
+                ]);
+            }, 3);
+        } catch (\Throwable $error) {
+            if ($newPath) {
+                $disk->delete($newPath);
+            }
+            throw $error;
+        }
+
+        if (($newPath || $removeLogo) && $previous !== '' && str_starts_with($previous, 'brand-assets/')) {
+            $disk->delete($previous);
+        }
+
+        return redirect('/admin/manage#branding')->with('message', '企业信息与品牌展示已保存。');
+    }
+
+    public function brandAsset(string $file)
+    {
+        $extension = strtolower(pathinfo($file, PATHINFO_EXTENSION));
+        $types = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
+        abort_unless(isset($types[$extension]), 404);
+        $disk = Storage::disk('local');
+        $path = 'brand-assets/'.$file;
+        abort_unless($disk->exists($path), 404);
+
+        return $disk->response($path, null, [
+            'Content-Type' => $types[$extension],
+            'Cache-Control' => 'public, max-age=86400',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
     public function exportProducts(Request $request)
     {
         $headers = ['商品ID', '商品编码(SKU)', '条形码', '商品名称', '分类', '规格', '计量单位', '单价（元）', '税率(%)', '可订状态', '批次追溯', '效期管理'];
@@ -473,7 +553,8 @@ class SetupController
             ? Quantity::parse($data['discount'])
             : 10000;
 
-        DB::transaction(function () use ($data, $discountBp, $buyer, $id) {
+        DB::transaction(function () use ($request, $data, $discountBp, $buyer, $id) {
+            $existingUnit = $id ? DB::table('units')->lockForUpdate()->find($id) : null;
             $values = collect($data)->only(['name', 'contact', 'phone', 'address'])->all()
                 + ['discount_bp' => $discountBp, 'updated_at' => now()];
             if ($id) DB::table('units')->whereId($id)->update($values);
@@ -482,6 +563,14 @@ class SetupController
             if (!empty($data['account_password'])) $account['password'] = $data['account_password'];
             if ($buyer) User::findOrFail($buyer->id)->update($account);
             else User::create($account);
+            OperationLog::record($request->user()->id, $id ? '更新客户单位' : '新增客户单位', $data['name'], [
+                '单位ID' => $unit,
+                '原折扣率(bp)' => $existingUnit?->discount_bp,
+                '新折扣率(bp)' => $discountBp,
+                '采购账号' => $data['username'],
+                '启用' => (bool) $data['active'],
+                '重置密码' => !empty($data['account_password']),
+            ]);
         }, 3);
         return back()->with('message', '客户单位和账号已保存。');
     }
@@ -536,7 +625,11 @@ class SetupController
         try {
             $previous = DB::transaction(function () use ($id, $data, $request) {
                 if (!$id) {
-                    DB::table('products')->insert($data + ['created_at' => now()]);
+                    $newId = DB::table('products')->insertGetId($data + ['created_at' => now()]);
+                    OperationLog::record($request->user()->id, '新增商品', $data['name'], [
+                        '商品ID' => $newId, 'SKU' => $data['sku'], '单价（分）' => $data['price_cents'],
+                        '税率(bp)' => $data['tax_rate_bp'], '可订' => (bool) $data['active'],
+                    ]);
                     return null;
                 }
 
@@ -553,6 +646,13 @@ class SetupController
                 if ($oldPrice !== $data['price_cents']) {
                     OperationLog::record($request->user()->id, '修改商品基础价', $product->name,
                         ['原单价（分）' => $oldPrice, '新单价（分）' => $data['price_cents']]);
+                }
+                $oldTax = (int) ($product->tax_rate_bp ?? 0);
+                if ($oldTax !== (int) $data['tax_rate_bp'] || (bool) $product->active !== (bool) $data['active']) {
+                    OperationLog::record($request->user()->id, '更新商品状态与税率', $product->name, [
+                        '原税率(bp)' => $oldTax, '新税率(bp)' => $data['tax_rate_bp'],
+                        '原可订' => (bool) $product->active, '新可订' => (bool) $data['active'],
+                    ]);
                 }
                 return $product->image;
             }, 3);

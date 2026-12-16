@@ -1,4 +1,4 @@
-<div class="page-head"><div><h1>月度对账单</h1><p>{{ $name }} · {{ $period }} · {{ $statement ? ($statement->invoice_path ? '已开票' : '已确认') : '待核对' }}</p></div>
+<div class="page-head"><div><h1>月度对账单</h1><p>{{ $name }} · {{ $period }} · {{ $unitOnly ? '仅本单位明细' : ($statement ? ($statement->invoice_path ? '已开票' : '已确认') : '待核对') }}</p></div>
 <a class="button export-button no-print" href="/admin/statements/{{ $subject }}/export?period={{ $period }}">导出 Excel</a></div>
 <section class="panel">
     <h2>实送明细</h2>
@@ -22,14 +22,21 @@
         </tbody>
     </table></div>
 </section>
+@php($canManageStatement = in_array(auth()->user()?->role, ['admin', 'finance'], true))
 <section class="panel no-print">
-    @if(!$statement)
+    @if($unitOnly)
+        <p class="muted">仅显示本单位订单，合并对账及统一发票由供货方财务管理。</p>
+    @elseif(!$statement)
+        @if($canManageStatement)
         <form method="post" action="/admin/statements/{{ $subject }}/confirm?period={{ $period }}" data-confirm="确认该账期？确认后该主体本月订单会锁定。">@csrf
             <button class="primary" @disabled(!$rows || $pending)>确认对账</button>
         </form>
+        @else
+        <p class="muted">当前账期尚未确认对账，确认后可下载统一发票。</p>
+        @endif
     @elseif($statement->invoice_path)
         <a href="/admin/statements/{{ $statement->id }}/invoice">下载统一发票 {{ $statement->invoice_number }}</a>
-    @else
+    @elseif($canManageStatement)
         <h2>关联统一发票</h2>
         <form method="post" action="/admin/statements/{{ $statement->id }}/invoice" enctype="multipart/form-data" class="form-grid">@csrf
             <label>发票号<input name="number" maxlength="80" required></label>
@@ -44,6 +51,8 @@
             <button class="button">重新打开账期</button>
         </form>
         @endif
+    @else
+        <p class="muted">对账单已确认，等待供货方上传统一发票。</p>
     @endif
 </section>
 
@@ -54,6 +63,7 @@
 @if($statement->invoice_amount_cents!==null)
 <p>票面金额 {{ \App\Services\Billing::show($statement->invoice_amount_cents) }} · 开票差额 {{ \App\Services\Billing::show($statement->invoice_amount_cents-$amount) }}</p>
 @endif
+@if($canManageStatement)
 <form method="post" action="/admin/receipts" class="filter">@csrf
 <input type="hidden" name="statement_id" value="{{ $statement->id }}">
 <input type="hidden" name="period" value="{{ $period }}">
@@ -61,10 +71,11 @@
 <label>本次线下到账（元）<input name="amount" type="number" step="0.01" min="0.01" required></label>
 <label>备注<input name="note" maxlength="200"></label><button class="primary">登记到账</button>
 </form>
+@endif
 @foreach($receipts as $receipt)
 <div>{{ $receipt->created_at }} · {{ \App\Services\Billing::show($receipt->amount_cents) }} · {{ $receipt->note }}
 @if($receipt->voided_at) · 已作废
-@else
+@elseif($canManageStatement)
 <form method="post" action="/admin/receipts/{{ $receipt->id }}/void" class="filter">@csrf
 <label>作废原因<input name="reason" required maxlength="200"></label><button class="danger">作废</button>
 </form>

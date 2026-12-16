@@ -107,6 +107,8 @@ checkFix((int) $summary['cost_cents'] === 10000, '出库成本应为 10000，实
 checkFix((int) $summary['gross_profit_cents'] === 0, '毛利应为 0（此前虚高为税额 1300），实际 '.($summary['gross_profit_cents'] ?? 'null'));
 checkFix((int) $summary['margin_bp'] === 0, '毛利率应为 0，实际 '.($summary['margin_bp'] ?? 'null'));
 checkFix((int) $summary['net_profit_cents'] === 0, '净利应为 0，实际 '.($summary['net_profit_cents'] ?? 'null'));
+$invData = (new \App\Http\Controllers\InventoryController())->index($makeGet($admin, '/admin/inventory', ['month' => substr($today, 0, 7)]))->getData();
+checkFix((int) $invData['revenue'] === 11300 && (int) $invData['netRevenue'] === 10000 && (int) $invData['taxAmount'] === 1300 && ((int) $invData['netRevenue'] - (int) $invData['cost']) === 0, '进销存毛利口径应与经营驾驶舱一致为不含税毛利 0');
 echo "  [1] 毛利口径：含税收入 {$summary['revenue_cents']} − 税额 {$summary['tax_cents']} = 不含税 {$summary['net_revenue_cents']}，成本 {$summary['cost_cents']}，毛利 {$summary['gross_profit_cents']} ✓\n";
 
 // ---------------------------------------------------------------- 2. 对账单越权
@@ -139,7 +141,34 @@ checkFix($adminView->getData()['rows'] === [], '管理员访问空账期应正�
 $entityId = DB::table('billing_entities')->insertGetId(['name' => '甲集团']);
 DB::table('units')->where('id', $unitA)->update(['billing_entity_id' => $entityId]);
 DB::table('orders')->where('id', $orderId)->update(['billing_entity_id' => $entityId]);
+DB::beginTransaction();
+$otherOrder = (array) DB::table('orders')->find($orderId);
+unset($otherOrder['id']);
+$otherOrder['unit_id'] = $unitB;
+$otherOrder['unit_name'] = '乙单位';
+$otherOrder['number'] = 'OTHER-UNIT';
+$otherLine = (array) DB::table('order_lines')->where('order_id', $orderId)->first();
+unset($otherLine['id']);
+$otherLine['order_id'] = DB::table('orders')->insertGetId($otherOrder);
+DB::table('order_lines')->insert($otherLine);
+$adminGroup = $statements->show($makeGet($admin, '/', ['period'=>$period]), 'entity-'.$entityId);
+checkFix(count($adminGroup->getData()['rows']) === 2, '管理员应看到合并明细');
+$groupId = DB::table('statements')->insertGetId([
+    'subject'=>'entity-'.$entityId, 'period'=>$period, 'name'=>'甲集团',
+    'amount_cents'=>99999, 'snapshot'=>json_encode($adminGroup->getData()['rows']),
+    'invoice_path'=>'group.pdf',
+]);
 $entityView = $statements->show($makeGet($finA, '/statements/entity-'.$entityId, ['period' => $period]), 'entity-'.$entityId);
+checkFix($entityView->getData()['statement'] === null && $entityView->getData()['receipts']->isEmpty(), '合并快照与回款不应向单位公开');
+$archive = new App\Http\Controllers\InvoiceController();
+checkFix($archive->invoices($makeGet($finA, '/invoices'))->getData()['invoices']->total() === 0, '合并发票不得出现在单位列表');
+try {
+    $statements->download($makeGet($finA, '/'), $groupId);
+    checkFix(false, '单位财务不应下载合并发票');
+} catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+    checkFix($e->getStatusCode() === 403, '合并发票应在读取文件之前拒绝访问');
+}
+DB::rollBack();
 checkFix(count($entityView->getData()['rows']) === 1, '甲单位财务应能读到本单位所属结算主体的账期');
 $forbidden = false;
 try {

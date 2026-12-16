@@ -46,29 +46,35 @@ class Accounts
             throw ValidationException::withMessages(['amount' => '收款金额须大于 0。']);
         }
 
-        DB::transaction(function () use ($request, $data, $cents) {
-            $statement = null;
-            if (!empty($data['statement_id'])) {
-                $statement = DB::table('statements')->lockForUpdate()->find($data['statement_id']);
-                abort_unless($statement && $statement->period === $data['period'], 404);
-            } else {
-                DB::table('units')->lockForUpdate()->find($data['unit_id']);
+        try {
+            DB::transaction(function () use ($request, $data, $cents) {
+                $statement = null;
+                if (!empty($data['statement_id'])) {
+                    $statement = DB::table('statements')->lockForUpdate()->find($data['statement_id']);
+                    abort_unless($statement && $statement->period === $data['period'], 404);
+                } else {
+                    DB::table('units')->lockForUpdate()->find($data['unit_id']);
+                }
+                if (DB::table('receipts')->where('token', $data['token'])->lockForUpdate()->exists()) return;
+                $id = DB::table('receipts')->insertGetId([
+                'unit_id' => $data['unit_id'] ?? null,
+                'statement_id' => $statement?->id,
+                'period' => $data['period'],
+                'amount_cents' => $cents,
+                'token' => $data['token'],
+                'note' => $data['note'] ?? '',
+                'user_id' => $request->user()->id,
+                'created_at' => now(),
+                ]);
+                OperationLog::record($request->user()->id, '登记线下收款', '收款 #'.$id, [
+                    '单位' => $data['unit_id'] ?? null, '对账单' => $statement?->id, '账期' => $data['period'], '金额（分）' => $cents, '备注' => $data['note'] ?? '',
+                ]);
+            }, 3);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            if (!DB::table('receipts')->where('token', $data['token'])->exists()) {
+                throw $e;
             }
-            if (DB::table('receipts')->where('token', $data['token'])->exists()) return;
-            $id = DB::table('receipts')->insertGetId([
-            'unit_id' => $data['unit_id'] ?? null,
-            'statement_id' => $statement?->id,
-            'period' => $data['period'],
-            'amount_cents' => $cents,
-            'token' => $data['token'],
-            'note' => $data['note'] ?? '',
-            'user_id' => $request->user()->id,
-            'created_at' => now(),
-            ]);
-            OperationLog::record($request->user()->id, '登记线下收款', '收款 #'.$id, [
-                '单位' => $data['unit_id'] ?? null, '对账单' => $statement?->id, '账期' => $data['period'], '金额（分）' => $cents, '备注' => $data['note'] ?? '',
-            ]);
-        }, 3);
+        }
 
         if (!empty($data['statement_id'])) return back()->with('message', '对账单收款已登记。');
         return redirect('/admin/accounts?period='.$data['period'])->with('message', '线下收款已登记。');

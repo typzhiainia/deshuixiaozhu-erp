@@ -98,28 +98,34 @@ class FinanceController
             throw ValidationException::withMessages(['amount' => '付款金额须大于 0。']);
         }
 
-        DB::transaction(function () use ($request, $data, $cents) {
-            $supplier = DB::table('upstream_suppliers')->lockForUpdate()->find($data['supplier_id']);
-            abort_unless($supplier, 404);
-            if (DB::table('supplier_payments')->where('token', $data['token'])->exists()) {
-                return;
+        try {
+            DB::transaction(function () use ($request, $data, $cents) {
+                $supplier = DB::table('upstream_suppliers')->lockForUpdate()->find($data['supplier_id']);
+                abort_unless($supplier, 404);
+                if (DB::table('supplier_payments')->where('token', $data['token'])->lockForUpdate()->exists()) {
+                    return;
+                }
+                $id = DB::table('supplier_payments')->insertGetId([
+                    'supplier_id' => $supplier->id,
+                    'user_id' => $request->user()->id,
+                    'period' => $data['period'],
+                    'paid_on' => $data['paid_on'],
+                    'amount_cents' => $cents,
+                    'method' => $data['method'],
+                    'token' => $data['token'],
+                    'note' => $data['note'] ?? '',
+                    'created_at' => now(),
+                ]);
+                OperationLog::record($request->user()->id, '登记供应商付款', '付款 #'.$id, [
+                    '供应商' => $supplier->name, '核销账期' => $data['period'], '付款日期' => $data['paid_on'],
+                    '结算方式' => $data['method'], '金额（分）' => $cents, '备注' => $data['note'] ?? '',
+                ]);
+            }, 3);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            if (!DB::table('supplier_payments')->where('token', $data['token'])->exists()) {
+                throw $e;
             }
-            $id = DB::table('supplier_payments')->insertGetId([
-                'supplier_id' => $supplier->id,
-                'user_id' => $request->user()->id,
-                'period' => $data['period'],
-                'paid_on' => $data['paid_on'],
-                'amount_cents' => $cents,
-                'method' => $data['method'],
-                'token' => $data['token'],
-                'note' => $data['note'] ?? '',
-                'created_at' => now(),
-            ]);
-            OperationLog::record($request->user()->id, '登记供应商付款', '付款 #'.$id, [
-                '供应商' => $supplier->name, '核销账期' => $data['period'], '付款日期' => $data['paid_on'],
-                '结算方式' => $data['method'], '金额（分）' => $cents, '备注' => $data['note'] ?? '',
-            ]);
-        }, 3);
+        }
 
         return redirect('/admin/finance?tab=payables&period='.$data['period'])->with('message', '供应商付款已登记。');
     }
@@ -158,25 +164,31 @@ class FinanceController
             throw ValidationException::withMessages(['amount' => '费用金额须大于 0。']);
         }
 
-        DB::transaction(function () use ($request, $data, $cents) {
-            if (DB::table('expenses')->where('token', $data['token'])->exists()) {
-                return;
+        try {
+            DB::transaction(function () use ($request, $data, $cents) {
+                if (DB::table('expenses')->where('token', $data['token'])->lockForUpdate()->exists()) {
+                    return;
+                }
+                $id = DB::table('expenses')->insertGetId([
+                    'user_id' => $request->user()->id,
+                    'category' => $data['category'],
+                    'occurred_on' => $data['occurred_on'],
+                    'amount_cents' => $cents,
+                    'payee' => $data['payee'] ?? '',
+                    'token' => $data['token'],
+                    'note' => $data['note'] ?? '',
+                    'created_at' => now(),
+                ]);
+                OperationLog::record($request->user()->id, '登记经营费用', '费用 #'.$id, [
+                    '费用分类' => $data['category'], '发生日期' => $data['occurred_on'],
+                    '金额（分）' => $cents, '收款方' => $data['payee'] ?? '', '备注' => $data['note'] ?? '',
+                ]);
+            }, 3);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            if (!DB::table('expenses')->where('token', $data['token'])->exists()) {
+                throw $e;
             }
-            $id = DB::table('expenses')->insertGetId([
-                'user_id' => $request->user()->id,
-                'category' => $data['category'],
-                'occurred_on' => $data['occurred_on'],
-                'amount_cents' => $cents,
-                'payee' => $data['payee'] ?? '',
-                'token' => $data['token'],
-                'note' => $data['note'] ?? '',
-                'created_at' => now(),
-            ]);
-            OperationLog::record($request->user()->id, '登记经营费用', '费用 #'.$id, [
-                '费用分类' => $data['category'], '发生日期' => $data['occurred_on'],
-                '金额（分）' => $cents, '收款方' => $data['payee'] ?? '', '备注' => $data['note'] ?? '',
-            ]);
-        }, 3);
+        }
 
         $period = substr($data['occurred_on'], 0, 7);
         return redirect('/admin/finance?tab=expenses&period='.$period)->with('message', '经营费用已登记。');

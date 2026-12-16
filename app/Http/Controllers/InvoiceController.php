@@ -12,22 +12,8 @@ class InvoiceController
     {
         $query = DB::table('statements')->whereNotNull('invoice_path');
         if ($request->user()->role === 'unit_finance') {
-            $unitId = $request->user()->unit_id;
-            $unit = DB::table('units')->find($unitId);
-            $entityIds = DB::table('orders')
-                ->where('unit_id', $unitId)
-                ->whereNotNull('billing_entity_id')
-                ->distinct()
-                ->pluck('billing_entity_id')
-                ->all();
-            if ($unit?->billing_entity_id) {
-                $entityIds[] = $unit->billing_entity_id;
-            }
-            $subjects = ['unit-'.$unitId];
-            foreach (array_unique($entityIds) as $eid) {
-                $subjects[] = 'entity-'.$eid;
-            }
-            $query->whereIn('subject', $subjects);
+            // A consolidated PDF cannot be filtered down to one unit.
+            $query->where('subject', 'unit-'.(int) $request->user()->unit_id);
         }
         return $query;
     }
@@ -57,7 +43,17 @@ class InvoiceController
         $invoiceOrders = DB::table('invoice_orders')->join('orders','orders.id','=','invoice_orders.order_id')
             ->whereIn('invoice_id', $invoices->where('source','legacy')->pluck('id'))
             ->get(['invoice_id','order_id','number'])->groupBy('invoice_id');
-        return view('portal', compact('invoices', 'invoiceOrders') + ['page' => 'invoices']);
+        $unitEntities = collect();
+        if ($request->user()->role === 'unit_finance') {
+            $month = $data['period'] ?? now()->format('Y-m');
+            $unitEntities = DB::table('orders as o')
+                ->join('billing_entities as e', 'e.id', '=', 'o.billing_entity_id')
+                ->where('o.unit_id', $request->user()->unit_id)
+                ->where('o.delivery_date', '>=', $month.'-01')
+                ->where('o.delivery_date', '<', \Illuminate\Support\Carbon::parse($month.'-01')->addMonth()->toDateString())
+                ->distinct()->get(['e.id', 'e.name']);
+        }
+        return view('portal', compact('invoices', 'invoiceOrders', 'unitEntities') + ['page' => 'invoices']);
     }
 
     public function upload(Request $request, Statements $statements)

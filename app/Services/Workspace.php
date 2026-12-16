@@ -12,8 +12,23 @@ class Workspace
 {
     public static function context($user): array
     {
+        $settings = SystemSettings::all();
+        $brand = [
+            'name' => $settings['company_name'],
+            'logo' => SystemSettings::logoUrl($settings['company_logo']),
+            'loginTip' => $settings['login_tip'],
+            'loginPoints' => $settings['login_points'],
+        ];
+
         if (!$user) {
-            return ['unit' => null, 'cutoff' => (string) config('procurement.cutoff'), 'cutoffEnabled' => Schedule::isCutoffEnabled(), 'pending' => 0, 'pendingLabel' => ''];
+            return [
+                'unit' => null,
+                'cutoff' => (string) config('procurement.cutoff'),
+                'cutoffEnabled' => Schedule::isCutoffEnabled(),
+                'pending' => 0,
+                'pendingLabel' => '',
+                'brand' => $brand,
+            ];
         }
 
         $admin = $user->role === 'admin';
@@ -42,6 +57,7 @@ class Workspace
             'cutoffEnabled' => Schedule::isCutoffEnabled(),
             'pending' => $pending,
             'pendingLabel' => $label,
+            'brand' => $brand,
         ];
     }
 }

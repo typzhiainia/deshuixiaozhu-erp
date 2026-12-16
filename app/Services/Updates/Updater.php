@@ -57,12 +57,14 @@ class Updater
         $size = is_dir($assets) ? array_sum(array_map(fn($f)=>$f->getSize(),File::allFiles($assets,true))) : 0;
         $dbSize = $mysql ? (int)DB::selectOne('SELECT SUM(data_length+index_length) AS total FROM information_schema.tables WHERE table_schema=DATABASE()')->total
             : (int) @filesize($db->getDatabaseName());
+        $installFile = self::path('install.json');
+        $sameOwner = !function_exists('posix_geteuid') || !is_file($installFile) || @fileowner($installFile) === posix_geteuid();
         $active = $root && is_link("$root/current") && realpath("$root/current")===base_path()
             && (self::read('install')['root'] ?? '')===$root;
         return [
             'PHP 8.3+、ZIP 与进程支持'=>PHP_VERSION_ID>=80300 && extension_loaded('zip') && function_exists('proc_open'),
             '独立版本目录与 current 链接'=>$active && is_writable($root) && is_writable("$root/releases"),
-            '运行目录与配置'=>is_writable(storage_path()) && is_readable(base_path('.env')) && !app()->configurationIsCached(),
+            '运行目录与配置'=>is_writable(storage_path()) && is_writable(storage_path('updates')) && is_readable(base_path('.env')) && $sameOwner && !app()->configurationIsCached(),
             '数据库备份与恢复工具'=>!$db->getConfig('url') && ($mysql ? ($finder->find('mysql') && $finder->find('mysqldump')) :
                 ($db->getDriverName()==='sqlite' && is_file($db->getDatabaseName()))),
             '备份与解压空间'=>$active && disk_free_space($root)>1342177280+4*($dbSize+$size)
@@ -110,7 +112,7 @@ class Updater
         return $counts;
     }
 
-    private static function cloneDatabase(string $copy, string $target): string
+    private static function cloneDatabase(string $copy, string $target, ?string &$createdDatabase): string
     {
         if (DB::getDriverName()==='sqlite') {
             $name = "$target/database/database.sqlite";
@@ -121,6 +123,7 @@ class Updater
         $cfg = DB::connection()->getConfig();
         $name = 'deshui_'.bin2hex(random_bytes(8));
         DB::statement("CREATE DATABASE `$name` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+        $createdDatabase = $name;
         $args = ['mysql','--no-defaults','--binary-mode','--default-character-set=utf8mb4','--user='.$cfg['username']];
         if (!empty($cfg['unix_socket'])) $args[] = '--socket='.$cfg['unix_socket'];
         else array_push($args,'--protocol=TCP','--host='.$cfg['host'],'--port='.$cfg['port']);
@@ -143,6 +146,9 @@ class Updater
         self::locked(function () {
             $job = self::read('pending');
             if (!$job) return;
+            if (!preg_match('/^[a-f0-9]{16}$/D', $job['id'] ?? '')) {
+                throw new RuntimeException('升级任务编号无效。');
+            }
             $interrupted = self::read('switch');
             if ($interrupted) {
                 // No web writes are accepted while this journal exists.
@@ -167,6 +173,8 @@ class Updater
             $gate = null;
             $old = self::read('baseline');
             $switched = false;
+            $createdTarget = false;
+            $clonedDatabase = null;
             try {
                 if ($job['stage']!=='等待调度器') throw new RuntimeException('检测到中断的任务，请核对当前版本。');
                 if (strtotime($job['time']) < time()-900) throw new RuntimeException('任务超过 15 分钟，请重新确认。');
@@ -180,7 +188,7 @@ class Updater
                 $version = ltrim($job['tag'],'v');
                 mkdir($dir,0700);
                 Release::fetch($job['tag'],$dir,$job['asset'] ?? 'erp.zip',$channel);
-                Release::unpack($dir,$target,$version,$job['digest'] ?? '');
+                Release::unpack($dir,$target,$version,$job['digest'] ?? '',$createdTarget);
                 File::ensureDirectoryExists("$target/bootstrap/cache");
                 symlink(realpath(base_path('.env')),"$target/.env");
                 $step('暂停访问并备份');
@@ -192,9 +200,11 @@ class Updater
                 $job['backup'] = Backup::create();
                 $step('校验备份并复制数据库');
                 $copy = Backup::restore($job['backup']);
-                $database = self::cloneDatabase($copy,$target);
+                $database = self::cloneDatabase($copy,$target,$clonedDatabase);
                 $meta = ['driver'=>DB::getDriverName(),'database'=>$database];
-                if (DB::getDriverName()==='mysql') $job['database']=$database;
+                if (DB::getDriverName()==='mysql') {
+                    $job['database']=$database;
+                }
                 File::put("$target/bootstrap/release.json",json_encode($meta,JSON_THROW_ON_ERROR));
                 foreach (['framework/views','framework/sessions','framework/cache/data','logs','app/private'] as $sub) {
                     File::ensureDirectoryExists("$target/storage/$sub");
@@ -229,6 +239,20 @@ class Updater
                     self::write('baseline',$old);
                 }
                 File::delete(self::path('switch.json'));
+                // Never reclaim a pre-existing release or an uncertain switch.
+                clearstatcache(true);
+                $inactive = $createdTarget && realpath("$root/current") === base_path()
+                    && !is_link($target) && realpath($target) === $target && $target !== base_path();
+                if ($inactive && $clonedDatabase && $clonedDatabase !== DB::connection()->getDatabaseName() && preg_match('/^deshui_[a-f0-9]{16}$/D', $clonedDatabase)) {
+                    try {
+                        DB::statement("DROP DATABASE IF EXISTS `$clonedDatabase`");
+                    } catch (Throwable $dropError) {
+                        report($dropError);
+                    }
+                }
+                if ($inactive && !File::deleteDirectory($target)) {
+                    report(new RuntimeException('候选版本目录未能完整清理：'.$target));
+                }
                 $job['detail']=get_class($error)===RuntimeException::class ? $error->getMessage() : '请查看服务器错误日志。';
                 $job['stage']='失败 · '.$job['stage'].($switched ? '，已回退' : '，未切换版本');
                 $job['failed']=true;

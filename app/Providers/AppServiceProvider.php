@@ -2,7 +2,10 @@
 namespace App\Providers;
 
 use App\Services\Workspace;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 
@@ -24,6 +27,16 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         date_default_timezone_set('Asia/Shanghai');
+
+        RateLimiter::for('login', function (Request $request) {
+            $username = strtolower(trim((string) $request->input('username')));
+            return [
+                Limit::perMinute(8)->by($username.'|'.$request->ip()),
+                Limit::perMinute(30)->by($request->ip()),
+            ];
+        });
+
+        \Illuminate\Pagination\Paginator::currentPathResolver(fn () => '/'.ltrim(request()->path(), '/'));
 
         View::composer('portal', function ($view) {
             $view->with('workspace', Workspace::context(Auth::user()));
