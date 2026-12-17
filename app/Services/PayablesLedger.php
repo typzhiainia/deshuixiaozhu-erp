@@ -82,6 +82,74 @@ class PayablesLedger
         return compact('rows', 'totals');
     }
 
+    public static function supplierStatement(int $supplierId, string $period): ?array
+    {
+        $supplier = DB::table('upstream_suppliers')->find($supplierId);
+        if (!$supplier) {
+            return null;
+        }
+        $start = Carbon::createFromFormat('!Y-m', $period);
+        $end = $start->copy()->addMonth();
+
+        // Prior net balance before $start
+        $priorDue = (int) DB::table('stock_movements')
+            ->where('supplier_id', $supplierId)
+            ->whereIn('kind', ['purchase', 'return'])
+            ->where('created_at', '<', $start)
+            ->sum('value_cents');
+        $priorPaid = (int) DB::table('supplier_payments')
+            ->where('supplier_id', $supplierId)
+            ->whereNull('voided_at')
+            ->where('period', '<', $period)
+            ->sum('amount_cents');
+        $openingCents = $priorDue - $priorPaid;
+
+        $movements = DB::table('stock_movements as m')
+            ->join('products as p', 'p.id', '=', 'm.product_id')
+            ->join('users as u', 'u.id', '=', 'm.user_id')
+            ->where('m.supplier_id', $supplierId)
+            ->whereIn('m.kind', ['purchase', 'return'])
+            ->where('m.created_at', '>=', $start)
+            ->where('m.created_at', '<', $end)
+            ->orderBy('m.created_at')
+            ->orderBy('m.id')
+            ->get(['m.id', 'm.kind', 'm.quantity', 'm.unit_cost_cents', 'm.value_cents', 'm.note', 'm.created_at', 'p.sku', 'p.name', 'p.spec', 'p.measure', 'u.name as actor']);
+
+        $purchased = $returned = 0;
+        foreach ($movements as $m) {
+            if ($m->kind === 'purchase') {
+                $purchased += (int) $m->value_cents;
+            } else {
+                $returned += -(int) $m->value_cents;
+            }
+        }
+        $periodDue = $purchased - $returned;
+
+        $payments = DB::table('supplier_payments as p')
+            ->join('users as u', 'u.id', '=', 'p.user_id')
+            ->where('p.supplier_id', $supplierId)
+            ->where('p.period', $period)
+            ->orderBy('p.paid_on')
+            ->orderBy('p.id')
+            ->get(['p.*', 'u.name as actor']);
+
+        $periodPaid = (int) $payments->whereNull('voided_at')->sum('amount_cents');
+        $closingCents = $openingCents + $periodDue - $periodPaid;
+
+        return [
+            'supplier' => $supplier,
+            'period' => $period,
+            'opening_cents' => $openingCents,
+            'purchased_cents' => $purchased,
+            'returned_cents' => $returned,
+            'due_cents' => $periodDue,
+            'paid_cents' => $periodPaid,
+            'closing_cents' => $closingCents,
+            'movements' => $movements,
+            'payments' => $payments,
+        ];
+    }
+
     public static function monthlyExpenses(string $period): array
     {
         $start = Carbon::createFromFormat('!Y-m', $period);

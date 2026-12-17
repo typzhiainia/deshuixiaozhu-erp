@@ -57,11 +57,12 @@ class SetupController
             ->fragment('products');
         $buyers = DB::table('users')->where('role', 'buyer')->get()->keyBy('unit_id');
         $staffAccounts = User::whereIn('role', array_keys(User::STAFF_ROLES))->orderBy('role')->orderBy('name')->get();
+        $suppliers = DB::table('upstream_suppliers')->orderByDesc('active')->orderBy('name')->get(['id', 'name', 'active']);
         $settings = SystemSettings::all();
         $presets = SystemSettings::PRESETS;
 
         return view('portal', compact(
-            'staffAccounts', 'units', 'products', 'buyers',
+            'staffAccounts', 'units', 'products', 'buyers', 'suppliers',
             'query', 'categories', 'selectedCategory', 'stock', 'perPage',
             'settings', 'presets'
         ) + ['page' => 'manage']);
@@ -210,14 +211,14 @@ class SetupController
 
     public function exportProducts(Request $request)
     {
-        $headers = ['商品ID', '商品编码(SKU)', '条形码', '商品名称', '分类', '规格', '计量单位', '单价（元）', '税率(%)', '可订状态', '批次追溯', '效期管理'];
+        $headers = ['商品ID', '商品编码(SKU)', '条形码', '商品名称', '分类', '规格', '计量单位', '单价（元）', '税率(%)', '安全库存', '默认供应商', '可订状态', '批次追溯', '效期管理'];
         if ($request->boolean('template')) {
             $defaultTax = SystemSettings::get('default_tax_rate_bp') / 100;
             $cats = ProductOrder::categories();
             $sample = [
                 $headers,
-                ['', 'SKU-1001', '6901234567890', 'A4 高白复印纸', $cats[0] ?? '主营商品', '70g 500张×8包/箱', '箱', 168.00, $defaultTax, '可订', '按需登记', '不限效期'],
-                ['', 'SKU-1002', '', '丁腈防护手套', $cats[1] ?? '标准配件', 'L码 100只/盒', '盒', 26.50, $defaultTax, '可订', '实送时必填', '必填效期'],
+                ['', 'SKU-1001', '6901234567890', 'A4 高白复印纸', $cats[0] ?? '主营商品', '70g 500张×8包/箱', '箱', 168.00, $defaultTax, 10, '', '可订', '按需登记', '不限效期'],
+                ['', 'SKU-1002', '', '丁腈防护手套', $cats[1] ?? '标准配件', 'L码 100只/盒', '盒', 26.50, $defaultTax, 20, '', '可订', '实送时必填', '必填效期'],
             ];
             $guide = [
                 ['字段', '说明'],
@@ -226,6 +227,8 @@ class SetupController
                 ['商品名称 / 分类 / 规格 / 计量单位', '均为必填项。未填ID和SKU时，按「商品名称 + 规格 + 计量单位」匹配已有商品更新，未命中则自动新增。'],
                 ['单价（元）', '填 0 至 999999.99 的含税单价（最多两位小数），留空表示待定价。'],
                 ['税率(%)', '填 0 至 100 的数字（如 13、9、3、0），留空默认使用系统默认税率。'],
+                ['安全库存', '选填（0 至 999999.99），低于此数值将在进销存与采购汇总触发补货缺口预警。'],
+                ['默认供应商', '选填，需与「供应商管理」中的名称一致，用于生成采购缺口补货单。'],
                 ['可订状态', '填「可订」或「下架」，留空默认为可订。'],
                 ['批次追溯', '填「实送时必填」或「按需登记」，留空默认为按需登记。'],
                 ['效期管理', '填「必填效期」或「不限效期」，留空默认为不限效期（适合无保质期的工业品/百货）。'],
@@ -235,6 +238,7 @@ class SetupController
         }
 
         [$builder] = $this->productFilters($request);
+        $supplierNames = DB::table('upstream_suppliers')->pluck('name', 'id');
         $rows = [$headers];
         foreach ($builder->get() as $p) {
             $rows[] = [
@@ -247,6 +251,8 @@ class SetupController
                 $p->measure,
                 $p->price_cents === null ? '' : $p->price_cents / 100,
                 ($p->tax_rate_bp ?? 0) / 100,
+                (($p->safety_stock ?? 0) > 0) ? $p->safety_stock / 100 : 0,
+                $p->default_supplier_id ? ($supplierNames[$p->default_supplier_id] ?? '') : '',
                 $p->active ? '可订' : '下架',
                 $p->trace_required ? '实送时必填' : '按需登记',
                 ($p->expiry_required ?? false) ? '必填效期' : '不限效期',
@@ -289,6 +295,8 @@ class SetupController
             'measure' => ['计量单位', '单位'],
             'price' => ['单价（元）', '单价(元)', '单价', '每计量单位单价（元）', '含税单价（元）'],
             'tax_rate' => ['税率(%)', '税率（%）', '税率'],
+            'safety_stock' => ['安全库存', '最低库存', '预警库存'],
+            'supplier' => ['默认供应商', '主供应商', '供应商'],
             'active' => ['可订状态', '状态'],
             'trace' => ['批次追溯', '追溯'],
             'expiry' => ['效期管理', '保质期管理', '有效期管理'],
@@ -309,6 +317,7 @@ class SetupController
         }
 
         $defaultTaxBp = (int) SystemSettings::get('default_tax_rate_bp');
+        $suppliersByName = DB::table('upstream_suppliers')->pluck('id', 'name');
         $parsed = [];
         $seenIds = [];
         $seenSkus = [];
@@ -399,6 +408,25 @@ class SetupController
                 }
             }
 
+            $safetyText = $read('safety_stock');
+            $safetyStock = 0;
+            if ($safetyText !== '') {
+                try {
+                    $safetyStock = Quantity::parse($safetyText);
+                } catch (ValidationException) {
+                    throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：安全库存格式无效，请填 0 至 999999.99 的数字。"]);
+                }
+            }
+
+            $supplierText = $read('supplier');
+            $supplierId = null;
+            if ($supplierText !== '') {
+                if (!$suppliersByName->has($supplierText)) {
+                    throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：未找到供应商“{$supplierText}”，请先在供应商管理中添加。"]);
+                }
+                $supplierId = (int) $suppliersByName->get($supplierText);
+            }
+
             $activeText = $read('active');
             if ($activeText === '' || in_array($activeText, ['可订', '在售', '启用', '已启用', '是', '1'], true)) {
                 $active = true;
@@ -430,6 +458,7 @@ class SetupController
                 'line' => $lineNo, 'id' => $id, 'sku' => $sku, 'barcode' => $barcode,
                 'name' => $name, 'category' => $category, 'spec' => $spec, 'measure' => $measure,
                 'price_cents' => $priceCents, 'tax_rate_bp' => $taxRateBp,
+                'safety_stock' => $safetyStock, 'default_supplier_id' => $supplierId,
                 'active' => $active, 'trace_required' => $trace, 'expiry_required' => $expiry,
             ];
         }
@@ -444,9 +473,11 @@ class SetupController
         $hasSkuCol = isset($columns['sku']);
         $hasBarcodeCol = isset($columns['barcode']);
         $hasTaxCol = isset($columns['tax_rate']);
+        $hasSafetyCol = isset($columns['safety_stock']);
+        $hasSupplierCol = isset($columns['supplier']);
         $hasExpiryCol = isset($columns['expiry']);
 
-        $summary = DB::transaction(function () use ($parsed, $request, $hasSkuCol, $hasBarcodeCol, $hasTaxCol, $hasExpiryCol) {
+        $summary = DB::transaction(function () use ($parsed, $request, $hasSkuCol, $hasBarcodeCol, $hasTaxCol, $hasSafetyCol, $hasSupplierCol, $hasExpiryCol) {
             $created = $updated = $repriced = 0;
             $now = now();
             foreach ($parsed as $row) {
@@ -494,6 +525,8 @@ class SetupController
                     'measure' => $row['measure'],
                     'price_cents' => $row['price_cents'],
                     'tax_rate_bp' => $hasTaxCol || !$existing ? $row['tax_rate_bp'] : (int) ($existing->tax_rate_bp ?? 0),
+                    'safety_stock' => $hasSafetyCol || !$existing ? $row['safety_stock'] : (int) ($existing->safety_stock ?? 0),
+                    'default_supplier_id' => $hasSupplierCol || !$existing ? $row['default_supplier_id'] : ($existing->default_supplier_id ?? null),
                     'active' => $row['active'],
                     'trace_required' => $row['trace_required'],
                     'expiry_required' => $hasExpiryCol || !$existing ? $row['expiry_required'] : (bool) ($existing->expiry_required ?? false),
@@ -592,6 +625,8 @@ class SetupController
             'active' => 'required|boolean',
             'price' => 'nullable',
             'tax_rate' => 'nullable|numeric|min:0|max:100|decimal:0,2',
+            'safety_stock' => 'nullable|numeric|min:0|max:999999.99|decimal:0,2',
+            'default_supplier_id' => 'nullable|integer|exists:upstream_suppliers,id',
             'trace_required' => 'sometimes|boolean',
             'expiry_required' => 'sometimes|boolean',
             'remove_image' => 'nullable|boolean',
@@ -603,6 +638,9 @@ class SetupController
         $data['tax_rate_bp'] = isset($data['tax_rate']) && $data['tax_rate'] !== ''
             ? Quantity::parse($data['tax_rate'])
             : (int) SystemSettings::get('default_tax_rate_bp');
+        $safetyInput = isset($data['safety_stock']) ? trim((string) $data['safety_stock']) : '';
+        $data['safety_stock'] = $safetyInput === '' ? 0 : Quantity::parse($safetyInput);
+        $data['default_supplier_id'] = !empty($data['default_supplier_id']) ? (int) $data['default_supplier_id'] : null;
         $data['barcode'] = isset($data['barcode']) && trim((string) $data['barcode']) !== ''
             ? trim((string) $data['barcode'])
             : null;

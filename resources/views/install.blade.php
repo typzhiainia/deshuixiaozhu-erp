@@ -1,7 +1,8 @@
+@php($brandName = rescue(fn () => \App\Services\SystemSettings::get('company_name'), config('app.name'), false) ?: config('app.name'))
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>首次安装 · {{ config('app.name') }}</title>
-<link rel="stylesheet" href="/assets/app.css?v=28">
+<title>首次安装 · {{ $brandName }}</title>
+<link rel="stylesheet" href="/assets/app.css?v=32">
 <style>
 body{display:grid;place-items:center;min-height:100svh;padding:20px;background:#eef5ef}
 main{width:min(100%,470px);padding:clamp(20px,5vw,40px);background:white;border:1px solid #d8e6dc;border-radius:18px}
@@ -9,7 +10,7 @@ header{display:flex;align-items:center;gap:10px;font-weight:700;color:#11613c}
 h1{margin:24px 0 10px;font-size:25px}p{line-height:1.65;color:#52675b}
 form,label{display:grid;gap:8px}form{gap:16px;margin-top:20px}input,button{min-height:46px;width:100%;font-size:16px}
 </style></head><body><main>
-<header><img src="/assets/favicon.svg" width="32" alt="">{{ config('app.name') }}</header>
+<header><img src="/assets/favicon.svg" width="32" alt="">{{ $brandName }}</header>
 <h1>创建首个管理员</h1>
 <p>数据库已就绪。请输入服务器生成的安装码，完成后安装入口将自动关闭。</p>
 @if($errors->any())<p role="alert">{{ $errors->first() }}</p>@endif

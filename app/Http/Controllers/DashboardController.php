@@ -51,8 +51,28 @@ class DashboardController
             '在售商品'=>DB::table('products')->where('active',true)->whereNotNull('price_cents')->count(),
             '商品分类'=>DB::table('products')->where('active',true)->distinct()->count('category')];
         $pending = DB::table('orders')->where('status','submitted');
-        $tasks = ['待安排配送'=>(clone $pending)->whereNull('dispatched_at')->count(),'配送中待完成'=>(clone $pending)->whereNotNull('dispatched_at')->count(),
-            '待确认对账'=>DB::table('orders')->where('status','delivered')->whereNull('statement_id')->count()];
+        $latestStockIds = DB::table('stock_movements')->selectRaw('MAX(id)')->groupBy('product_id');
+        $latestBalances = DB::table('stock_movements')->whereIn('id', $latestStockIds)->pluck('balance', 'product_id');
+        $lowStockCount = 0;
+        foreach (DB::table('products')->where('active', true)->where('safety_stock', '>', 0)->get(['id', 'safety_stock']) as $sp) {
+            if ((int) ($latestBalances[$sp->id] ?? 0) < (int) $sp->safety_stock) {
+                $lowStockCount++;
+            }
+        }
+        $expiryAlertCount = DB::table('delivery_batches as b')
+            ->join('order_lines as l', 'l.id', '=', 'b.order_line_id')
+            ->join('orders as o', 'o.id', '=', 'l.order_id')
+            ->where('o.status', '!=', 'cancelled')
+            ->whereNotNull('b.expires_on')
+            ->where('b.expires_on', '<=', $today->copy()->addDays(30)->toDateString())
+            ->count();
+        $tasks = [
+            '待安排配送'=>(clone $pending)->whereNull('dispatched_at')->count(),
+            '配送中待完成'=>(clone $pending)->whereNotNull('dispatched_at')->count(),
+            '待确认对账'=>DB::table('orders')->where('status','delivered')->whereNull('statement_id')->count(),
+            '库存低于安全线'=>$lowStockCount,
+            '批次临期/已过期'=>$expiryAlertCount,
+        ];
         $ranking = DB::table('orders as o')->join('order_lines as l','l.order_id','=','o.id')->where('o.status','!=','cancelled')
             ->whereNull('o.source_order_id')->whereBetween('o.delivery_date',[$today->copy()->subDays(29)->toDateString(),$today->toDateString()])
             ->where('l.requested','>',0)->groupBy('l.product_id','l.name','l.measure')->selectRaw('l.name,l.measure,COUNT(*) as frequency,SUM(l.requested) as quantity')

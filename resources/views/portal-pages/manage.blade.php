@@ -292,6 +292,8 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
                     'measure' => $p->measure,
                     'price' => isset($p->price_cents) ? Quantity::show($p->price_cents) : '',
                     'tax_rate' => Quantity::show($p->tax_rate_bp ?? ($settings['default_tax_rate_bp'] ?? 0)),
+                    'safety_stock' => (($p->safety_stock ?? 0) > 0) ? Quantity::show($p->safety_stock) : '',
+                    'default_supplier_id' => $p->default_supplier_id ? (string) $p->default_supplier_id : '',
                     'active' => $p->active ? '1' : '0',
                     'trace_required' => ($p->trace_required ?? false) ? '1' : '0',
                     'expiry_required' => ($p->expiry_required ?? false) ? '1' : '0',
@@ -410,6 +412,12 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
                 <div class="drawer-two-col">
                     <label>含税单价（元，留空待定价）<input name="price" type="number" min="0" max="999999.99" step="0.01" placeholder="留空表示待定价"></label>
                     <label>税率（%）<input name="tax_rate" type="number" min="0" max="100" step="0.01" value="{{ $defaultTax }}"></label>
+                </div>
+                <div class="drawer-two-col">
+                    <label>安全库存（低于此值预警）<input name="safety_stock" type="number" min="0" max="999999.99" step="0.01" placeholder="0 表示不预警"></label>
+                    <label>默认供应商（选填）<select name="default_supplier_id"><option value="">未绑定供应商</option>
+                        @foreach(($suppliers ?? collect()) as $sup)<option value="{{ $sup->id }}">{{ $sup->name }}{{ $sup->active ? '' : '（已停用）' }}</option>@endforeach
+                    </select></label>
                 </div>
                 <div class="drawer-two-col">
                     <label>可订状态<select name="active"><option value="1">可订</option><option value="0">下架</option></select></label>

@@ -64,4 +64,54 @@ class StaffController
         }, 3);
         return back()->with('message', '配送员分配已保存。');
     }
+
+    public function batchAssign(Request $request)
+    {
+        $data = $request->validate([
+            'ids' => 'required|array|list|min:1|max:100',
+            'ids.*' => 'required|distinct|integer|min:1',
+            'driver_id' => 'nullable|integer',
+        ]);
+        [$updatedCount, $skippedCount] = DB::transaction(function () use ($request, $data) {
+            $driver = null;
+            if (!empty($data['driver_id'])) {
+                $driver = User::where('role', 'driver')->where('active', true)->lockForUpdate()->find($data['driver_id']);
+                if (!$driver) {
+                    throw ValidationException::withMessages(['driver_id' => '请选择启用中的配送员。']);
+                }
+            }
+            $orders = DB::table('orders')->whereIn('id', $data['ids'])->orderBy('id')->lockForUpdate()->get();
+            abort_unless($orders->count() === count($data['ids']), 404);
+            $updated = 0;
+            $skipped = 0;
+            $now = now();
+            foreach ($orders as $order) {
+                if ($order->status !== 'submitted') {
+                    $skipped++;
+                    continue;
+                }
+                if ((int) ($order->assigned_driver_id ?? 0) === (int) ($driver?->id ?? 0)) {
+                    continue;
+                }
+                DB::table('orders')->whereId($order->id)->update([
+                    'assigned_driver_id' => $driver?->id,
+                    'version' => $order->version + 1,
+                    'updated_at' => $now,
+                ]);
+                OperationLog::record($request->user()->id, '批量分配配送员', $order->number, [
+                    '原配送员编号' => $order->assigned_driver_id,
+                    '新配送员编号' => $driver?->id,
+                    '配送员姓名' => $driver?->name ?? '未分配',
+                ]);
+                $updated++;
+            }
+            return [$updated, $skipped];
+        }, 3);
+
+        $msg = "已批量更新 {$updatedCount} 张订单的配送员分配。";
+        if ($skippedCount > 0) {
+            $msg .= "（另有 {$skippedCount} 张非待配送订单已跳过）";
+        }
+        return back()->with('message', $msg);
+    }
 }

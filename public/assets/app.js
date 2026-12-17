@@ -998,8 +998,19 @@ document.addEventListener('submit', event => {
     const boxes = [...document.querySelectorAll('input[type="checkbox"][form="delivery-print-selection"]')];
     if (!boxes.some(b => b.checked)) {
         event.preventDefault();
-        window.alert('请先勾选至少一张需要打印的送货单。');
+        window.alert('请先勾选至少一张需要操作的订单。');
+        return;
     }
+    const submitter = event.submitter;
+    const method = (submitter?.getAttribute('formmethod') || form.method || 'get').toLowerCase();
+    const csrfInput = form.querySelector('input[name="_token"]');
+    const driverSelect = form.querySelector('select[name="driver_id"]');
+    if (csrfInput) csrfInput.disabled = method === 'get';
+    if (driverSelect) driverSelect.disabled = method === 'get';
+    setTimeout(() => {
+        if (csrfInput) csrfInput.disabled = false;
+        if (driverSelect) driverSelect.disabled = false;
+    }, 0);
 });
 syncPrintSelection();
 
@@ -1048,7 +1059,7 @@ for (const actualInput of document.querySelectorAll('[data-actual-input]')) {
         card.setAttribute('aria-live', 'polite');
 
         const title = document.createElement('strong');
-        title.textContent = `发现系统新版本 V${info.version}`;
+        title.textContent = `发现系统新版本 V${info.notice_version || info.version}`;
         const desc = document.createElement('p');
         desc.textContent = info.notes ? info.notes : '服务器已完成更新，刷新页面即可使用最新功能与界面。';
 

@@ -84,26 +84,60 @@ $tabs = [
                 @endif
             </header>
             <div class="table-wrap"><table>
-                <thead><tr><th>供应商</th><th>主营品类</th><th>采购入库</th><th>采购退货</th><th>本期应付</th><th>本期已付</th><th>待付余额</th></tr></thead>
+                <thead><tr><th>供应商</th><th>主营品类</th><th>采购入库</th><th>采购退货</th><th>本期应付</th><th>本期已付</th><th>待付余额</th><th style="width:150px">对账明细</th></tr></thead>
                 <tbody>
                 @forelse($payables['rows'] as $row)
                     @continue($selectedSupplier && $row['id'] !== $selectedSupplier)
                     @php $balance = $row['due'] - $row['paid']; @endphp
                     <tr>
-                        <td><strong>{{ $row['name'] }}</strong>@if(!$row['active']) <span class="tag cancelled">已停用</span>@endif</td>
+                        <td><a href="/admin/finance?tab=payables&period={{ $period }}&supplier_id={{ $row['id'] }}" data-pjax><strong>{{ $row['name'] }}</strong></a>@if(!$row['active']) <span class="tag cancelled">已停用</span>@endif</td>
                         <td>{{ $row['category'] }}</td>
                         <td>{{ Billing::show($row['purchased']) }}</td>
                         <td>{{ Billing::show($row['returned']) }}</td>
                         <td>{{ Billing::show($row['due']) }}</td>
                         <td>{{ Billing::show($row['paid']) }}</td>
                         <td>@if($balance < 0)<span class="stock-up">超付 {{ Billing::show(-$balance) }}</span>@else<strong>{{ Billing::show($balance) }}</strong>@endif</td>
+                        <td>
+                            <a class="row-action-btn" href="/admin/finance/suppliers/{{ $row['id'] }}/export?period={{ $period }}">导出对账单</a>
+                        </td>
                     </tr>
                 @empty
-                    <tr><td colspan="7">暂无上游供应商。</td></tr>
+                    <tr><td colspan="8">暂无上游供应商。</td></tr>
                 @endforelse
                 </tbody>
             </table></div>
         </section>
+
+        @if(!empty($supplierStatement))
+        <section class="panel">
+            <header class="panel-head-row">
+                <div>
+                    <h2>{{ $supplierStatement['supplier']->name }} · {{ $period }} 入库与退货往来明细</h2>
+                    <p class="panel-sub">期初未结 {{ Billing::show($supplierStatement['opening_cents']) }} ＋ 本期净应付 {{ Billing::show($supplierStatement['due_cents']) }} − 本期已付 {{ Billing::show($supplierStatement['paid_cents']) }} ＝ 期末未结 <strong>{{ Billing::show($supplierStatement['closing_cents']) }}</strong></p>
+                </div>
+                <a class="button export-button" href="/admin/finance/suppliers/{{ $supplierStatement['supplier']->id }}/export?period={{ $period }}">导出该供应商对账单 (.xlsx)</a>
+            </header>
+            <div class="table-wrap"><table>
+                <thead><tr><th>登记时间</th><th>类型</th><th>商品</th><th>数量</th><th>入库单价</th><th>应付变动</th><th>经办人</th><th>备注</th></tr></thead>
+                <tbody>
+                @forelse($supplierStatement['movements'] as $m)
+                    <tr>
+                        <td>{{ $m->created_at }} · #{{ $m->id }}</td>
+                        <td><span class="tag {{ $m->kind === 'purchase' ? 'delivered' : 'submitted' }}">{{ $m->kind === 'purchase' ? '采购入库' : '采购退货' }}</span></td>
+                        <td><strong>{{ $m->name }}</strong> <small class="muted">{{ $m->spec }}</small></td>
+                        <td>{{ \App\Services\Quantity::show($m->quantity) }} {{ $m->measure }}</td>
+                        <td>{{ $m->unit_cost_cents !== null ? Billing::show($m->unit_cost_cents).'/'.$m->measure : '均价冲减' }}</td>
+                        <td class="{{ $m->value_cents >= 0 ? '' : 'stock-up' }}"><strong>{{ Billing::show($m->value_cents) }}</strong></td>
+                        <td>{{ $m->actor }}</td>
+                        <td class="muted">{{ $m->note ?: '—' }}</td>
+                    </tr>
+                @empty
+                    <tr><td colspan="8">该供应商本月暂无入库或退货流水。</td></tr>
+                @endforelse
+                </tbody>
+            </table></div>
+        </section>
+        @endif
 
         <section class="panel">
             <header class="panel-head-row">

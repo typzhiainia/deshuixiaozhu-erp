@@ -48,6 +48,7 @@ Route::middleware(['auth','role:admin,finance,unit_finance'])->group(function ()
 });
 Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
     Route::post('/inventory',[\App\Http\Controllers\InventoryController::class,'store']);
+    Route::post('/inventory/stocktake',[\App\Http\Controllers\InventoryController::class,'stocktake']);
     Route::get('/updates',[\App\Http\Controllers\UpdateController::class,'index']);
     Route::post('/updates/check',[\App\Http\Controllers\UpdateController::class,'check'])->middleware('throttle:6,1');
     Route::post('/updates/notice',[\App\Http\Controllers\UpdateController::class,'publishNotice'])->middleware('throttle:10,1');
@@ -67,6 +68,7 @@ Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
     Route::get('/supplier/prices/export',[Supplier::class,'exportPrices']);
     Route::post('/supplier/prices/import',[Supplier::class,'importPrices']);
     Route::get('/summary',[ProcurementReportController::class,'summary']);
+    Route::get('/summary/picklist',[ProcurementReportController::class,'picklist']);
     Route::get('/export',[ProcurementReportController::class,'export']);
     Route::get('/manage',[SetupController::class,'manage']);
     Route::post('/settings',[SetupController::class,'saveSettings']);
@@ -81,9 +83,11 @@ Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
     Route::post('/orders',[OrderController::class,'adminSubmit']);
     Route::post('/orders/{id}/cancel',[OrderController::class,'adminCancel'])->whereNumber('id');
     Route::post('/orders/{id}/driver',[StaffController::class,'assign'])->whereNumber('id');
+    Route::post('/deliveries/batch-driver',[StaffController::class,'batchAssign']);
 });
 Route::middleware(['auth','role:admin,driver'])->prefix('admin')->group(function () {
     Route::get('/deliveries',[FulfillmentController::class,'index']);
+    Route::post('/deliveries/batch-dispatch',[FulfillmentController::class,'batchDispatch']);
     Route::get('/deliveries/print',[DeliveryPrintController::class,'preview']);
     Route::post('/deliveries/print/confirm',[DeliveryPrintController::class,'confirm']);
     Route::post('/orders/{id}/dispatch',[FulfillmentController::class,'dispatch'])->whereNumber('id');
@@ -97,6 +101,7 @@ Route::middleware(['auth','role:admin,finance'])->prefix('admin')->group(functio
     Route::get('/inventory/export',[\App\Http\Controllers\InventoryController::class,'export']);
     Route::get('/finance',[\App\Http\Controllers\FinanceController::class,'index']);
     Route::get('/finance/export',[\App\Http\Controllers\FinanceController::class,'export']);
+    Route::get('/finance/suppliers/{id}/export',[\App\Http\Controllers\FinanceController::class,'supplierExport'])->whereNumber('id');
     Route::post('/supplier-payments',[\App\Http\Controllers\FinanceController::class,'storePayment']);
     Route::post('/supplier-payments/{id}/void',[\App\Http\Controllers\FinanceController::class,'voidPayment'])->whereNumber('id');
     Route::post('/expenses',[\App\Http\Controllers\FinanceController::class,'storeExpense']);

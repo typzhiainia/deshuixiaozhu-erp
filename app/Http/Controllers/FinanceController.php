@@ -72,9 +72,13 @@ class FinanceController
                 ->paginate(20, ['*'], 'expense_page')->withQueryString()
             : null;
 
+        $supplierStatement = ($activeTab === 'payables' && $selectedSupplier)
+            ? PayablesLedger::supplierStatement($selectedSupplier, $period)
+            : null;
+
         return view('portal', compact(
             'activeTab', 'tabCounts', 'period', 'asOf',
-            'payables', 'suppliers', 'payments', 'selectedSupplier',
+            'payables', 'suppliers', 'payments', 'selectedSupplier', 'supplierStatement',
             'aging', 'expenseSummary', 'expenses', 'selectedCategory'
         ) + [
             'page' => 'finance',
@@ -277,6 +281,69 @@ class FinanceController
                 '月度经营费用' => $expRows,
             ]),
             '财务应付账龄与费用-'.$period.'.xlsx',
+            ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
+        )->deleteFileAfterSend();
+    }
+
+    public function supplierExport(Request $request, int $id)
+    {
+        $data = $request->validate(['period' => 'nullable|date_format:Y-m']);
+        $period = $data['period'] ?? now()->format('Y-m');
+        $stmt = PayablesLedger::supplierStatement($id, $period);
+        abort_unless($stmt !== null, 404);
+        $sup = $stmt['supplier'];
+
+        $summary = [
+            ['供应商名称', $sup->name],
+            ['供货类别', $sup->category],
+            ['联系人 / 电话', trim(($sup->contact ?? '').' '.($sup->phone ?? '')) ?: '—'],
+            ['对账账期', $period],
+            ['期初未结余额（元）', $stmt['opening_cents'] / 100],
+            ['本期采购入库（元）', $stmt['purchased_cents'] / 100],
+            ['本期采购退货（元）', $stmt['returned_cents'] / 100],
+            ['本期净应付（元）', $stmt['due_cents'] / 100],
+            ['本期有效已付（元）', $stmt['paid_cents'] / 100],
+            ['期末未结余额（元）', $stmt['closing_cents'] / 100],
+        ];
+
+        $moveRows = [['流水号', '登记时间', '业务类型', '商品编码', '商品名称', '规格', '计量单位', '数量', '单价（元）', '应付变动（元）', '经办人', '备注']];
+        foreach ($stmt['movements'] as $m) {
+            $moveRows[] = [
+                (int) $m->id,
+                (string) $m->created_at,
+                $m->kind === 'purchase' ? '采购入库' : '采购退货',
+                $m->sku ?? '',
+                $m->name,
+                $m->spec,
+                $m->measure,
+                $m->quantity / 100,
+                $m->unit_cost_cents === null ? '' : $m->unit_cost_cents / 100,
+                $m->value_cents / 100,
+                $m->actor,
+                $m->note,
+            ];
+        }
+
+        $payRows = [['付款编号', '付款日期', '结算方式', '付款金额（元）', '状态', '经办人', '备注 / 作废原因']];
+        foreach ($stmt['payments'] as $p) {
+            $payRows[] = [
+                (int) $p->id,
+                $p->paid_on,
+                $p->method,
+                $p->amount_cents / 100,
+                $p->voided_at ? '已作废' : '有效',
+                $p->actor,
+                $p->voided_at ? ($p->void_reason ?? '') : $p->note,
+            ];
+        }
+
+        return response()->download(
+            Workbook::make([
+                '供应商对账汇总' => $summary,
+                '入库与退货明细' => $moveRows,
+                '付款核销记录' => $payRows,
+            ]),
+            '供应商对账单-'.$sup->name.'-'.$period.'.xlsx',
             ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
         )->deleteFileAfterSend();
     }

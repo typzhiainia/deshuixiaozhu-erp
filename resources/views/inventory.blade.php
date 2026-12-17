@@ -6,17 +6,26 @@ $shrinkage = $shrinkage ?? 0;
 $netRevenue = $netRevenue ?? $revenue;
 $taxAmount = $taxAmount ?? 0;
 $totalTracked = $totalTracked ?? $stock->count();
+$allStock = $allStock ?? $stock;
+$lowStockCount = $lowStockCount ?? 0;
+$onlyLowStock = $onlyLowStock ?? false;
 $canEditStock = !auth()->check() || auth()->user()->role === 'admin';
 $grossProfit = $netRevenue - $cost;
 $netProfit = $grossProfit - $shrinkage;
+$trackedProducts = $products->filter(fn ($p) => $allStock->has($p->id));
 @endphp
 <div class="page-head">
     <div>
         <h1>进销存</h1>
-        <p>首次入库后，商品按实送数量自动出库；未建账商品仍可按配置配送。</p>
+        <p>首次入库后，商品按实送数量自动出库；支持安全库存预警与可视化批量盘点平账。</p>
     </div>
     <div class="page-head-actions">
         <a class="button export-button" href="/admin/inventory/export?month={{ $month }}{{ $selected ? '&product='.$selected : '' }}">导出 Excel</a>
+        @if($canEditStock && $trackedProducts->isNotEmpty())
+            <button type="button" class="button"
+                    data-drawer-open="drawer-stocktake"
+                    data-drawer-title="库存批量盘点平账">库存盘点</button>
+        @endif
         @if($canEditStock)
             <button type="button" class="primary"
                     data-drawer-open="drawer-stock"
@@ -31,15 +40,19 @@ $netProfit = $grossProfit - $shrinkage;
         <label>商品<select name="product"><option value="">全部商品</option>
         @foreach($products as $p)<option value="{{ $p->id }}" @selected($p->id==$selected)>{{ $p->name }} · {{ $p->spec }} / {{ $p->measure }}{{ $p->active ? '' : '（已下架）' }}</option>@endforeach
         </select></label>
+        <label>库存预警<select name="low_stock">
+            <option value="">全部结存</option>
+            <option value="1" @selected($onlyLowStock)>仅看低于安全库存（{{ $lowStockCount }}）</option>
+        </select></label>
         <button class="primary">查询</button>
-        @if($selected)<a href="/admin/inventory" data-pjax>重置</a>@endif
+        @if($selected || $onlyLowStock)<a href="/admin/inventory?month={{ $month }}" data-pjax>重置</a>@endif
     </form>
 
     <section class="saas-kpi-grid" aria-label="库存与毛利">
         <div class="saas-kpi-card">
             <span>{{ $selected ? '所选商品库存价值' : '当前库存价值' }}</span>
             <strong>{{ Billing::show($stock->sum('balance_cents')) }}</strong>
-            <small>已建账 {{ $totalTracked }} 种</small>
+            <small>已建账 {{ $totalTracked }} 种@if($lowStockCount > 0) · <a href="/admin/inventory?month={{ $month }}&low_stock=1" class="stock-warning" data-pjax>{{ $lowStockCount }} 种低于安全库存</a>@endif</small>
         </div>
         <div class="saas-kpi-card">
             <span>当月不含税销售额</span>
@@ -73,25 +86,40 @@ $netProfit = $grossProfit - $shrinkage;
                 <h2>{{ $selected ? '当前结存 · 所选商品（全库共 '.$totalTracked.' 种已建账）' : '当前结存 · '.$totalTracked.' 种已建账' }}</h2>
                 <p class="panel-sub">点击商品名称可聚焦查看该商品的月度库存流水与移动均价。</p>
             </div>
+            @if($lowStockCount > 0)
+                <a class="button" href="/admin/summary">查看采购补货缺口 →</a>
+            @endif
         </header>
         <div class="table-wrap"><table>
-            <thead><tr><th>商品</th><th>规格</th><th>可用库存</th><th>移动均价</th><th>库存价值</th></tr></thead>
+            <thead><tr><th>商品</th><th>规格</th><th>可用库存</th><th>安全库存</th><th>移动均价</th><th>库存价值</th></tr></thead>
             <tbody>
             @php $visibleStockRows = 0; @endphp
             @foreach($products as $p)
                 @continue($selected && $p->id!=$selected)
-                @php $row=$stock->get($p->id); @endphp
-                @continue(!$selected && !$p->active && (!$row || !$row->balance))
+                @php
+                    $row = $stock->get($p->id);
+                    $bal = (int) ($row->balance ?? 0);
+                    $safety = (int) ($p->safety_stock ?? 0);
+                    $isLow = $p->active && $safety > 0 && $bal < $safety;
+                @endphp
+                @continue($onlyLowStock && !$isLow)
+                @continue(!$selected && !$onlyLowStock && !$p->active && (!$row || !$row->balance))
                 @php $visibleStockRows++; @endphp
                 <tr>
-                    <td><a href="/admin/inventory?month={{ $month }}&product={{ $p->id }}" data-pjax><strong>{{ $p->name }}</strong></a>@if(!$p->active) <span class="tag cancelled">已下架</span>@endif</td>
+                    <td>
+                        <a href="/admin/inventory?month={{ $month }}&product={{ $p->id }}" data-pjax><strong>{{ $p->name }}</strong></a>
+                        @if(!empty($p->sku)) <small class="muted">· {{ $p->sku }}</small>@endif
+                        @if(!$p->active) <span class="tag cancelled">已下架</span>@endif
+                        @if($isLow) <span class="tag submitted">低库存</span>@endif
+                    </td>
                     <td>{{ $p->spec }}</td>
-                    <td @class(['stock-warning'=>$row && !$row->balance])>{{ $row ? Quantity::show($row->balance).' '.$p->measure : '未建账' }}</td>
+                    <td @class(['stock-warning'=>($row && !$row->balance) || $isLow])>{{ $row ? Quantity::show($row->balance).' '.$p->measure : '未建账' }}</td>
+                    <td class="muted">{{ $safety > 0 ? Quantity::show($safety).' '.$p->measure : '—' }}</td>
                     <td>{{ $row?->balance ? Billing::show((int)round($row->balance_cents*100/$row->balance)).'/'.$p->measure : '—' }}</td>
                     <td><strong>{{ $row ? Billing::show($row->balance_cents) : '—' }}</strong></td>
                 </tr>
             @endforeach
-            @if($visibleStockRows === 0)<tr><td colspan="5">请先在基础设置中添加商品。</td></tr>@endif
+            @if($visibleStockRows === 0)<tr><td colspan="6">{{ $onlyLowStock ? '当前没有低于安全库存的商品。' : '请先在基础设置中添加商品。' }}</td></tr>@endif
             </tbody>
         </table></div>
     </section>
@@ -129,7 +157,7 @@ $netProfit = $grossProfit - $shrinkage;
 </div>
 
 @if($canEditStock)
-<div class="ui-drawer" id="drawer-stock" @if($errors->any()) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-stock-title">
+<div class="ui-drawer" id="drawer-stock" @if($errors->any() && !$errors->has('counts')) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-stock-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
@@ -162,6 +190,48 @@ $netProfit = $grossProfit - $shrinkage;
         </form>
     </div>
 </div>
+
+@if($trackedProducts->isNotEmpty())
+<div class="ui-drawer" id="drawer-stocktake" @if($errors->has('counts')) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-stocktake-title">
+    <div class="ui-drawer-backdrop" data-drawer-close></div>
+    <div class="ui-drawer-panel" style="width:min(640px,100vw)">
+        <header class="ui-drawer-head">
+            <h3 id="drawer-stocktake-title">库存批量盘点平账</h3>
+            <button type="button" class="ui-drawer-close" data-drawer-close aria-label="关闭">×</button>
+        </header>
+        <form class="ui-drawer-body" method="post" action="/admin/inventory/stocktake">@csrf
+            <input type="hidden" name="token" value="{{ Illuminate\Support\Str::uuid() }}">
+            <input type="hidden" name="filter_month" value="{{ $month }}">
+            <div class="ui-drawer-fields">
+                <p class="drawer-tip">只需填写实物盘点数有变化（或需核对）的商品，留空表示不调整。系统将自动对比账面结存并按当前移动均价批量生成「盘盈入库」或「盘亏出库」流水。</p>
+                <label>盘点单备注 / 盘点人说明
+                    <input name="note" maxlength="200" required value="{{ old('note', now()->toDateString().' 仓库定期盘点') }}">
+                </label>
+                <div class="table-wrap" style="max-height:52vh;overflow:auto"><table>
+                    <thead><tr><th>商品</th><th>账面结存</th><th style="width:150px">实盘数量</th></tr></thead>
+                    <tbody>
+                    @foreach($trackedProducts as $tp)
+                        @php $tRow = $allStock->get($tp->id); @endphp
+                        <tr>
+                            <td><strong>{{ $tp->name }}</strong><br><small class="muted">{{ $tp->spec }} / {{ $tp->measure }}</small></td>
+                            <td>{{ Quantity::show($tRow->balance) }} {{ $tp->measure }}</td>
+                            <td>
+                                <input class="small-input" type="number" name="counts[{{ $tp->id }}]" min="0" max="999999.99" step="0.01" inputmode="decimal" placeholder="{{ Quantity::show($tRow->balance) }}" value="{{ old('counts.'.$tp->id) }}" aria-label="{{ $tp->name }}实盘数量">
+                            </td>
+                        </tr>
+                    @endforeach
+                    </tbody>
+                </table></div>
+            </div>
+            <footer class="ui-drawer-foot">
+                <button type="button" class="button" data-drawer-close>取消</button>
+                <button class="primary">提交盘点并自动平账</button>
+            </footer>
+        </form>
+    </div>
+</div>
+@endif
+
 <script>
 (() => {
  const form = document.getElementById('stock-entry');

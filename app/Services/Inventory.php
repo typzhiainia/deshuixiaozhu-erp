@@ -53,6 +53,84 @@ class Inventory
         },3);
     }
 
+    /**
+     * Reconcile physical stock counts against current ledger balances in a single atomic transaction.
+     *
+     * @param  array<int,int>  $countedByProduct  Map of product_id => counted quantity in hundredths
+     * @return array{adjusted:int,gain:int,short:int}
+     */
+    public static function stocktake(array $countedByProduct, string $token, string $note, int $actor): array
+    {
+        return DB::transaction(function () use ($countedByProduct, $token, $note, $actor) {
+            ksort($countedByProduct);
+            $productIds = array_keys($countedByProduct);
+            if (!$productIds) {
+                throw ValidationException::withMessages(['counts' => '请至少填写一种已建账商品的实盘数量。']);
+            }
+            $products = DB::table('products')->whereIn('id', $productIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            if ($products->count() !== count($productIds)) {
+                throw ValidationException::withMessages(['counts' => '部分盘点商品不存在，请刷新后重试。']);
+            }
+            // Idempotency check using deterministic per-batch audit target or first movement token
+            if (DB::table('operation_logs')->where('action', '批量库存盘点')->where('target', '盘点单 '.$token)->lockForUpdate()->exists()) {
+                return ['adjusted' => 0, 'gain' => 0, 'short' => 0];
+            }
+
+            $adjusted = $gain = $short = 0;
+            $details = [];
+            $cleanNote = trim($note) !== '' ? trim($note) : '库存盘点平账';
+
+            foreach ($countedByProduct as $pid => $counted) {
+                $product = $products->get($pid);
+                $last = self::latest($pid);
+                if (!$last) {
+                    throw ValidationException::withMessages([
+                        'counts' => $product->name.'尚未建账，请先使用「期初入库」建立库存账。',
+                    ]);
+                }
+                $book = (int) $last->balance;
+                $diff = $counted - $book;
+                if ($diff === 0) {
+                    continue;
+                }
+                if ($diff > 0) {
+                    $unitCost = $book > 0
+                        ? intdiv((int) $last->balance_cents * 100 + intdiv($book, 2), $book)
+                        : ((int) ($last->unit_cost_cents ?? $product->price_cents ?? 0));
+                    $val = Billing::line($unitCost, $diff);
+                    self::post($product, $last, 'gain', $diff, $val, $actor, [
+                        'note' => $cleanNote,
+                        'unit_cost_cents' => $unitCost,
+                    ]);
+                    $gain++;
+                } else {
+                    self::post($product, $last, 'short', $diff, null, $actor, [
+                        'note' => $cleanNote,
+                    ]);
+                    $short++;
+                }
+                $adjusted++;
+                $details[] = [
+                    '商品ID' => $pid,
+                    '商品' => $product->name,
+                    '账面' => $book,
+                    '实盘' => $counted,
+                    '差异' => $diff,
+                ];
+            }
+
+            OperationLog::record($actor, '批量库存盘点', '盘点单 '.$token, [
+                '调整品种数' => $adjusted,
+                '盘盈品种' => $gain,
+                '盘亏品种' => $short,
+                '备注' => $cleanNote,
+                '明细（百分之一单位）' => $details,
+            ]);
+
+            return ['adjusted' => $adjusted, 'gain' => $gain, 'short' => $short];
+        }, 3);
+    }
+
     // Called inside the delivery transaction while holding the parent order lock.
     // Returns false when the product has no stock ledger at all, so the caller can flag the missing cost.
     public static function deliver(object $line, int $actual, int $actor, bool $correcting): bool

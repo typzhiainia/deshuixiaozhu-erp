@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class InventoryController
 {
@@ -18,11 +19,13 @@ class InventoryController
         $data = $request->validate([
             'month' => 'nullable|date_format:Y-m',
             'product' => 'nullable|integer|exists:products,id',
+            'low_stock' => 'nullable|in:1',
         ]);
         $month = $data['month'] ?? now()->format('Y-m');
         $start = Carbon::createFromFormat('!Y-m', $month);
         $end = $start->copy()->addMonth();
         $selected = isset($data['product']) ? (int) $data['product'] : null;
+        $onlyLowStock = !empty($data['low_stock']);
 
         $products = DB::table('products')->orderByDesc('active')->orderBy('name')->get();
         $suppliers = DB::table('upstream_suppliers')->where('active', true)->orderBy('name')->get();
@@ -30,6 +33,15 @@ class InventoryController
         $allStock = DB::table('stock_movements')->whereIn('id', $latest)->get()->keyBy('product_id');
         $totalTracked = $allStock->count();
         $stock = $selected ? $allStock->only([$selected]) : $allStock;
+
+        $lowStockCount = 0;
+        foreach ($products as $p) {
+            if (!$p->active || (int) ($p->safety_stock ?? 0) <= 0) continue;
+            $bal = (int) ($allStock->get($p->id)->balance ?? 0);
+            if ($bal < (int) $p->safety_stock) {
+                $lowStockCount++;
+            }
+        }
 
         $historyQuery = DB::table('stock_movements as m')
             ->where('m.created_at', '>=', $start)->where('m.created_at', '<', $end)
@@ -67,7 +79,11 @@ class InventoryController
             ->whereIn('kind', ['loss', 'short', 'gain'])
             ->sum('value_cents');
 
-        return compact('products', 'suppliers', 'stock', 'totalTracked', 'historyQuery', 'revenue', 'netRevenue', 'taxAmount', 'cost', 'missing', 'shrinkage', 'month', 'selected');
+        return compact(
+            'products', 'suppliers', 'allStock', 'stock', 'totalTracked',
+            'lowStockCount', 'onlyLowStock', 'historyQuery',
+            'revenue', 'netRevenue', 'taxAmount', 'cost', 'missing', 'shrinkage', 'month', 'selected'
+        );
     }
 
     public function index(Request $request)
@@ -82,18 +98,20 @@ class InventoryController
     public function export(Request $request)
     {
         $ctx = $this->context($request);
-        $stockRows = [['商品ID', '商品名称', '规格', '计量单位', '商品状态', '可用库存', '移动均价（元）', '库存价值（元）']];
+        $stockRows = [['商品ID', '商品编码', '商品名称', '规格', '计量单位', '商品状态', '可用库存', '安全库存', '移动均价（元）', '库存价值（元）']];
         foreach ($ctx['products'] as $p) {
             if ($ctx['selected'] && (int) $p->id !== $ctx['selected']) continue;
             $row = $ctx['stock']->get($p->id);
             if (!$ctx['selected'] && !$p->active && (!$row || !$row->balance)) continue;
             $stockRows[] = [
                 (int) $p->id,
+                $p->sku ?? '',
                 $p->name,
                 $p->spec,
                 $p->measure,
                 $p->active ? '可订' : '已下架',
                 $row ? $row->balance / 100 : '未建账',
+                (($p->safety_stock ?? 0) > 0) ? $p->safety_stock / 100 : 0,
                 $row?->balance ? round($row->balance_cents / $row->balance, 2) : '',
                 $row ? $row->balance_cents / 100 : '',
             ];
@@ -145,5 +163,33 @@ class InventoryController
         ]);
 
         return redirect('/admin/inventory'.($query ? '?'.http_build_query($query) : ''))->with('message', '库存流水已登记。');
+    }
+
+    public function stocktake(Request $request)
+    {
+        $data = $request->validate([
+            'token' => 'required|uuid',
+            'counts' => 'required|array|max:1000',
+            'note' => 'required|string|max:200',
+            'filter_month' => 'nullable|date_format:Y-m',
+        ]);
+        $counted = [];
+        foreach ($data['counts'] as $pid => $val) {
+            if (!ctype_digit((string) $pid) || $val === null || trim((string) $val) === '') {
+                continue;
+            }
+            $counted[(int) $pid] = Quantity::parse(trim((string) $val));
+        }
+        if (!$counted) {
+            throw ValidationException::withMessages(['counts' => '请至少填写一种商品的实盘数量。']);
+        }
+
+        $res = Inventory::stocktake($counted, $data['token'], $data['note'], $request->user()->id);
+        $query = array_filter(['month' => $data['filter_month'] ?? null]);
+        $msg = $res['adjusted'] > 0
+            ? sprintf('盘点已完成：共调整 %d 种商品（盘盈 %d 种、盘亏 %d 种）。', $res['adjusted'], $res['gain'], $res['short'])
+            : '盘点已核对：所填商品实盘数与账面一致，无需生成损益调整。';
+
+        return redirect('/admin/inventory'.($query ? '?'.http_build_query($query) : ''))->with('message', $msg);
     }
 }

@@ -24,14 +24,34 @@ class Supplier
             'actor' => 'nullable|string|max:80',
             'target' => 'nullable|string|max:120',
             'lot' => 'nullable|string|max:80',
+            'expiry' => 'nullable|in:expiring,expired',
             'unit_id' => 'nullable|integer|exists:units,id',
         ]);
         $lot = $data['lot'] ?? null;
+        $expiryFilter = $data['expiry'] ?? '';
         $selectedUnit = isset($data['unit_id']) ? (int) $data['unit_id'] : null;
         $activeTab = $data['tab']
-            ?? ($lot !== null || $request->has('batch_page') ? 'batches'
+            ?? ($lot !== null || $expiryFilter !== '' || $request->has('batch_page') ? 'batches'
             : ($request->has('price_page') || $selectedUnit !== null ? 'prices'
             : ($request->has('log_page') ? 'logs' : 'entities')));
+
+        $todayStr = today()->toDateString();
+        $soonStr = today()->addDays(30)->toDateString();
+        $expiringCount = DB::table('delivery_batches as b')
+            ->join('order_lines as l', 'l.id', '=', 'b.order_line_id')
+            ->join('orders as o', 'o.id', '=', 'l.order_id')
+            ->where('o.status', '!=', 'cancelled')
+            ->whereNotNull('b.expires_on')
+            ->where('b.expires_on', '>=', $todayStr)
+            ->where('b.expires_on', '<=', $soonStr)
+            ->count();
+        $expiredCount = DB::table('delivery_batches as b')
+            ->join('order_lines as l', 'l.id', '=', 'b.order_line_id')
+            ->join('orders as o', 'o.id', '=', 'l.order_id')
+            ->where('o.status', '!=', 'cancelled')
+            ->whereNotNull('b.expires_on')
+            ->where('b.expires_on', '<', $todayStr)
+            ->count();
 
         $tabCounts = [
             'entities' => DB::table('billing_entities')->count(),
@@ -66,8 +86,11 @@ class Supplier
                 ->join('order_lines as l', 'l.id', '=', 'b.order_line_id')
                 ->join('orders as o', 'o.id', '=', 'l.order_id')
                 ->when($lot !== null && $lot !== '', fn ($query) => $query->where('b.lot', $lot))
+                ->when($expiryFilter === 'expiring', fn ($query) => $query->where('o.status', '!=', 'cancelled')->whereNotNull('b.expires_on')->whereBetween('b.expires_on', [$todayStr, $soonStr]))
+                ->when($expiryFilter === 'expired', fn ($query) => $query->where('o.status', '!=', 'cancelled')->whereNotNull('b.expires_on')->where('b.expires_on', '<', $todayStr))
                 ->select('b.*', 'l.name', 'l.measure', 'o.number', 'o.id as order_id', 'o.unit_name', 'o.delivery_date')
-                ->latest('b.id')->paginate(20, ['*'], 'batch_page')->withQueryString()
+                ->when($expiryFilter !== '', fn ($q) => $q->orderBy('b.expires_on'), fn ($q) => $q->latest('b.id'))
+                ->paginate(20, ['*'], 'batch_page')->withQueryString()
             : null;
         $logs = $activeTab === 'logs'
             ? DB::table('operation_logs as l')->join('users as u', 'u.id', '=', 'l.user_id')
@@ -79,7 +102,7 @@ class Supplier
                 ->select('u.username', 'l.*', 'u.name as actor')->latest('l.id')->paginate(20, ['*'], 'log_page')->withQueryString()
             : null;
 
-        return view('portal', compact('activeTab', 'tabCounts', 'lot', 'selectedUnit', 'units', 'products', 'entities', 'sites', 'prices', 'batches', 'logs') + ['page' => 'supplier']);
+        return view('portal', compact('activeTab', 'tabCounts', 'lot', 'expiryFilter', 'expiringCount', 'expiredCount', 'selectedUnit', 'units', 'products', 'entities', 'sites', 'prices', 'batches', 'logs') + ['page' => 'supplier']);
     }
 
     public function entity(Request $request)

@@ -36,6 +36,15 @@ $taskIcons=[
 '<path d="M6 2.8h8.5L19 7.3V21H6z"/><path d="M14.5 2.8v4.5H19"/><path d="m9 14.5 2.2 2.2 4.3-4.2"/>',
 '<path d="M2.5 6.5h11v9h-11z"/><path d="M13.5 10h3.8l3.2 3.2v2.3h-7"/><circle cx="6.8" cy="17.8" r="1.9"/><circle cx="17.2" cy="17.8" r="1.9"/>',
 '<rect x="4.5" y="2.8" width="15" height="18.4" rx="2"/><path d="M8.2 8h7.6M8.2 12h7.6M8.2 16h4.6"/>',
+'<path d="M3 9l9-6 9 6v12H3z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.5" r="0.8"/>',
+'<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3.2 2"/>',
+];
+$taskLinks=[
+'/admin/deliveries?status=submitted',
+'/admin/deliveries?status=dispatching',
+'/admin/deliveries?status=delivered&settlement=pending',
+'/admin/inventory?low_stock=1',
+'/admin/supplier?tab=batches&expiry=expiring',
 ];
 $coreIcons=[
 '<path d="M3 21h18"/><path d="M5 21V8.5L12 4l7 4.5V21"/><path d="M9.5 21v-4.5h5V21"/>',
@@ -58,14 +67,14 @@ $welcomeSubtitle = $dashSettings['welcome_subtitle'] !== ''
 <div class="db-kpis">
 @foreach($kpis as $kpi)
 <a class="db-kpi" href="{{ $kpiLinks[$loop->index] }}">
-<span class="db-kpi-icon" style="background:{{ $kpi['bg'] }};color:{{ $kpi['fg'] }}">{!! $iconSvg($kpiIcons[$kpi['icon']]) !!}</span>
+<span class="db-kpi-icon" style="background:{{ $kpi['bg'] }};color:{{ $kpi['fg'] }}">{!! $iconSvg($kpiIcons[$kpiIcons[$kpi['icon']] ? $kpi['icon'] : 'cart']) !!}</span>
 <span class="db-kpi-body"><span class="db-kpi-label">{{ $kpi['label'] }}</span><strong>{{ $kpi['value'] }}</strong>
 @if($kpi['delta']!==null)<small class="db-delta {{ $kpi['delta']>=0?'up':'down' }}">{{ $kpi['delta']>=0?'↑':'↓' }} 较昨日 {{ $kpi['delta']>=0?'+':'' }}{{ $kpi['delta'] }}%</small>@else<small class="db-delta flat">昨日暂无数据</small>@endif
 </span></a>@endforeach
 </div></div>
 <section class="db-tasks"><header class="db-tasks-head"><h2>待处理事项</h2>@if(array_sum($tasks))<b class="db-task-badge">{{ array_sum($tasks) }}</b>@endif</header>
 @foreach($tasks as $label=>$value)
-<a href="{{ ['/admin/deliveries?status=submitted','/admin/deliveries?status=dispatching','/admin/deliveries?status=delivered&settlement=pending'][$loop->index] }}"><span class="db-task-icon">{!! $iconSvg($taskIcons[$loop->index]) !!}</span><span>{{ $label }}</span><b>{{ $value }}</b></a>
+<a href="{{ $taskLinks[$loop->index] ?? '/admin/dashboard' }}"><span class="db-task-icon">{!! $iconSvg($taskIcons[$loop->index] ?? $taskIcons[0]) !!}</span><span>{{ $label }}</span><b>{{ $value }}</b></a>
 @endforeach</section>
 <section class="db-trend"><div class="db-head"><h2>订购与实送趋势</h2><nav>@foreach([7,30,90] as $range)@php($rangeQuery = array_filter(['days' => $range, 'q' => $keyword !== '' ? $keyword : null, 'status' => request('status')]))<a href="/admin/dashboard?{{ http_build_query($rangeQuery) }}" @if($days===$range) aria-current="page" @endif>{{ $range }} 天</a>@endforeach</nav></div>
 <p>绿色为原单订购金额，橙色为实送金额（含补送）{{ $missing?'（仅含已定价商品）':'' }}</p>

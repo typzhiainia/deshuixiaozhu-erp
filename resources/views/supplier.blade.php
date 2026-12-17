@@ -301,23 +301,50 @@ $supplierTabs = [
 </div>
 
 @elseif($activeTab === 'batches')
+@php
+    $expiryFilter = $expiryFilter ?? '';
+    $expiringCount = $expiringCount ?? 0;
+    $expiredCount = $expiredCount ?? 0;
+    $todayDate = today()->toDateString();
+    $soonDate = today()->addDays(30)->toDateString();
+@endphp
 <section class="panel">
+    @if($expiringCount > 0 || $expiredCount > 0)
+        <p class="stock-warning-banner" style="margin-bottom:12px">
+            效期提醒：
+            @if($expiringCount > 0)<a href="/admin/supplier?tab=batches&expiry=expiring" data-pjax><strong>{{ $expiringCount }} 个批次将在 30 天内到期</strong></a>@endif
+            @if($expiringCount > 0 && $expiredCount > 0) · @endif
+            @if($expiredCount > 0)<a href="/admin/supplier?tab=batches&expiry=expired" data-pjax><strong>{{ $expiredCount }} 个批次已过有效期</strong></a>@endif
+        </p>
+    @endif
     <form class="filter" method="get" action="/admin/supplier" data-pjax-form>
         <input type="hidden" name="tab" value="batches">
         <label>按批次号追溯<input type="search" name="lot" maxlength="80" value="{{ $lot }}" placeholder="输入完整批次号"></label>
+        <label>效期状态<select name="expiry">
+            <option value="">全部批次</option>
+            <option value="expiring" @selected($expiryFilter === 'expiring')>30天内临期（{{ $expiringCount }}）</option>
+            <option value="expired" @selected($expiryFilter === 'expired')>已过有效期（{{ $expiredCount }}）</option>
+        </select></label>
         <button class="primary">查询</button>
-        @if($lot)<a href="/admin/supplier?tab=batches" data-pjax>重置</a>@endif
+        @if($lot || $expiryFilter)<a href="/admin/supplier?tab=batches" data-pjax>重置</a>@endif
     </form>
     <div class="table-wrap"><table>
         <thead><tr><th>批次号</th><th>商品</th><th>配送单位</th><th>送货日期</th><th>数量</th><th>有效期至</th><th>订单号</th><th>凭证</th></tr></thead>
         <tbody>@forelse($batches as $batch)
+            @php
+                $isExpired = $batch->expires_on && $batch->expires_on < $todayDate;
+                $isExpiring = $batch->expires_on && !$isExpired && $batch->expires_on <= $soonDate;
+            @endphp
             <tr>
                 <td><code>{{ $batch->lot }}</code></td>
                 <td><strong>{{ $batch->name }}</strong></td>
                 <td>{{ $batch->unit_name }}</td>
                 <td>{{ $batch->delivery_date }}</td>
                 <td>{{ \App\Services\Quantity::show($batch->quantity) }} {{ $batch->measure }}</td>
-                <td class="muted">{{ $batch->expires_on ?: '长期 / 不限' }}</td>
+                <td @class(['muted' => !$isExpired && !$isExpiring, 'stock-warning' => $isExpired || $isExpiring])>
+                    {{ $batch->expires_on ?: '长期 / 不限' }}
+                    @if($isExpired) <span class="tag cancelled">已过期</span>@elseif($isExpiring) <span class="tag submitted">临期</span>@endif
+                </td>
                 <td><a href="/orders/{{ $batch->order_id }}">{{ $batch->number }}</a></td>
                 <td>@if($batch->document_path)<a href="/admin/supplier/batches/{{ $batch->id }}/document">下载</a>@else<span class="muted">—</span>@endif</td>
             </tr>

@@ -34,15 +34,62 @@ class FulfillmentController
         $sites = (clone $visible)->when($data['unit_id'] ?? null, fn ($q, $id) => $q->where('unit_id', $id))
             ->whereNotNull('delivery_site_name')->distinct()->orderBy('delivery_site_name')->pluck('delivery_site_name');
         $orders = OrderRecords::filterProgress($visible, $selectedStatus)
-            ->when($data['unit_id'] ?? null, fn ($q, $id) => $q->where('unit_id', $id))
-            ->when(isset($data['site']), fn ($q) => $q->where('delivery_site_name', $data['site']))
-            ->when($data['fulfillment'] ?? null, fn ($q, $m) => $q->where('fulfillment_method', $m))
-            ->when(!empty($data['supplements']), fn ($query) => $query->whereNotNull('source_order_id'))
-            ->when(($data['settlement'] ?? null) === 'pending', fn ($query) => $query->where('status', 'delivered')->whereNull('statement_id'))
-            ->when($day, fn ($query) => $query->where('delivery_date', $day))
-            ->latest('delivery_date')->latest('id')->paginate(20)->withQueryString();
+            ->leftJoin('users as d', 'd.id', '=', 'orders.assigned_driver_id')
+            ->when($data['unit_id'] ?? null, fn ($q, $id) => $q->where('orders.unit_id', $id))
+            ->when(isset($data['site']), fn ($q) => $q->where('orders.delivery_site_name', $data['site']))
+            ->when($data['fulfillment'] ?? null, fn ($q, $m) => $q->where('orders.fulfillment_method', $m))
+            ->when(!empty($data['supplements']), fn ($query) => $query->whereNotNull('orders.source_order_id'))
+            ->when(($data['settlement'] ?? null) === 'pending', fn ($query) => $query->where('orders.status', 'delivered')->whereNull('orders.statement_id'))
+            ->when($day, fn ($query) => $query->where('orders.delivery_date', $day))
+            ->select('orders.*', 'd.name as driver_name')
+            ->latest('orders.delivery_date')->latest('orders.id')->paginate(20)->withQueryString();
+        $drivers = $request->user()->role === 'admin'
+            ? DB::table('users')->where('role', 'driver')->where('active', true)->orderBy('name')->get(['id', 'name'])
+            : collect();
 
-        return view('portal', compact('orders', 'selectedStatus', 'day', 'units', 'sites') + ['page' => 'deliveries']);
+        return view('portal', compact('orders', 'selectedStatus', 'day', 'units', 'sites', 'drivers') + ['page' => 'deliveries']);
+    }
+
+    public function batchDispatch(Request $request)
+    {
+        $data = $request->validate([
+            'ids' => 'required|array|list|min:1|max:100',
+            'ids.*' => 'required|distinct|integer|min:1',
+        ]);
+        [$dispatchedCount, $skippedCount] = DB::transaction(function () use ($request, $data) {
+            $orders = OrderRecords::visibleTo($request->user())
+                ->whereIn('id', $data['ids'])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+            abort_unless($orders->count() === count($data['ids']), 404);
+            $timestamp = now();
+            $dispatched = 0;
+            $skipped = 0;
+            foreach ($orders as $order) {
+                if ($order->status !== 'submitted' || $order->dispatched_at !== null) {
+                    $skipped++;
+                    continue;
+                }
+                DB::table('orders')->whereId($order->id)->update([
+                    'dispatched_at' => $timestamp,
+                    'version' => $order->version + 1,
+                    'updated_at' => $timestamp,
+                ]);
+                OperationLog::record($request->user()->id, '批量开始发货配送', $order->number, [
+                    '交付方式' => SystemSettings::FULFILLMENT_METHODS[$order->fulfillment_method ?? 'delivery'] ?? '配送',
+                    '时间' => $timestamp->toDateTimeString(),
+                ]);
+                $dispatched++;
+            }
+            return [$dispatched, $skipped];
+        }, 3);
+
+        $msg = "已批量标记 {$dispatchedCount} 张订单开始发货/配送。";
+        if ($skippedCount > 0) {
+            $msg .= "（另有 {$skippedCount} 张已发车或已完成订单自动跳过）";
+        }
+        return back()->with('message', $msg);
     }
 
     public function dispatch(Request $request, int $id)

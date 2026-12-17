@@ -1,21 +1,33 @@
 @php
+use App\Services\Billing;
 use App\Services\Quantity;
 use App\Services\OrderRecords;
 $hasTabs = $page!=='summary';
 $listPath = $page==='deliveries'?'/admin/deliveries':'/orders';
 $dateFilter = $page==='deliveries' ? request()->only(['day','unit_id','site','fulfillment','settlement','supplements']) : [];
 $progressLabels = ['submitted'=>'待配送','dispatching'=>'配送中','delivered'=>'已配送','cancelled'=>'已撤销'];
+$replenish = $replenish ?? collect();
+$gapCount = $gapCount ?? 0;
+$drivers = $drivers ?? collect();
 @endphp
 
 @if($page==='summary')
 <header class="page-head">
-    <div><h1>采购汇总</h1><p>按送货日期汇总各单位的订货需求，导出采购总表与单位明细。</p></div>
-    <div class="page-head-actions"><a class="button export-button" href="/admin/export?day={{ $day }}">导出 Excel</a></div>
+    <div><h1>采购汇总与备货</h1><p>按交付日汇总各客户订货需求，联动当前库存核算补货净缺口，并支持打印仓库总拣分播单。</p></div>
+    <div class="page-head-actions">
+        <a class="button" href="/admin/summary/picklist?day={{ $day }}">打印仓库分拣单</a>
+        <a class="primary button export-button" href="/admin/export?day={{ $day }}">导出采购与补货 Excel</a>
+    </div>
 </header>
 @elseif($page==='deliveries')
 <div class="page-head">
-    <div><h1>配送管理</h1><p>按送货日期跟踪订单配送进度，进入订单登记实送数量。</p></div>
-    @if($role==='admin')<div class="page-head-actions"><a class="primary button" href="/admin/orders/new">+ 代客下单</a></div>@endif
+    <div><h1>配送管理</h1><p>跟踪订单履约进度，支持批量打印送货单、批量派单分配配送员与批量标记发车。</p></div>
+    <div class="page-head-actions">
+        @if($role==='admin')
+            <a class="button" href="/admin/summary/picklist{{ $day ? '?day='.$day : '' }}">打印当日总拣单</a>
+            <a class="primary button" href="/admin/orders/new">+ 代客下单</a>
+        @endif
+    </div>
 </div>
 @else
 <div class="page-head">
@@ -27,40 +39,84 @@ $progressLabels = ['submitted'=>'待配送','dispatching'=>'配送中','delivere
 <div data-pjax-zone="order-list">
     @if($page==='summary')
         <form class="filter toolbar-inline" method="get" action="/admin/summary" data-pjax-form>
-            <label>送货日期<input name="day" type="date" value="{{ $day }}" required></label>
+            <label>交付日期<input name="day" type="date" value="{{ $day }}" required></label>
             <button class="primary">查询</button>
         </form>
         <section class="saas-kpi-grid" aria-label="采购汇总指标">
             <div class="saas-kpi-card is-accent">
                 <span>{{ $unpriced ? '已定价订购金额' : '订购金额' }}</span>
-                <strong>{{ \App\Services\Billing::show($amount) }}</strong>
+                <strong>{{ Billing::show($amount) }}</strong>
                 <small>{{ $day }} 交付日</small>
             </div>
             <div class="saas-kpi-card">
                 <span>有效订单</span>
                 <strong>{{ $orders->count() }} 单</strong>
-                <small>不含已撤销</small>
+                <small>{{ $orders->unique('unit_id')->count() }} 家订货单位</small>
             </div>
             <div class="saas-kpi-card">
-                <span>订货单位</span>
-                <strong>{{ $orders->unique('unit_id')->count() }} 家</strong>
-                <small>当日下单单位数</small>
-            </div>
-            <div class="saas-kpi-card">
-                <span>商品品种</span>
+                <span>当日订货品种</span>
                 <strong>{{ $summary->count() }} 种</strong>
-                <small>待汇总采购商品</small>
+                <small>待分拣配货商品</small>
+            </div>
+            <div class="saas-kpi-card">
+                <span>需补货缺口品种</span>
+                <strong @class(['stock-warning' => $gapCount > 0, 'is-positive' => $gapCount === 0])>{{ $gapCount }} 种</strong>
+                <small>待发需求＋安全库存 − 可用库存</small>
             </div>
         </section>
+
+        @if($replenish->where('gap', '>', 0)->isNotEmpty())
         <section class="panel">
-            <header class="panel-head-row"><div><h2>采购总表</h2></div></header>
+            <header class="panel-head-row">
+                <div>
+                    <h2>智能备货净缺口单（{{ $gapCount }} 种需补货）</h2>
+                    <p class="panel-sub">计算公式：<code>建议补货量 = max(0, 当日未发订单需求 + 安全库存 − 当前可用库存)</code>，导出 Excel 自动生成独立《采购补货缺口单》工作表。</p>
+                </div>
+                <a class="button" href="/admin/inventory">去登记采购入库 →</a>
+            </header>
             <div class="table-wrap"><table>
-                <thead><tr><th>商品</th><th>规格</th><th>采购数量</th></tr></thead>
+                <thead><tr><th>默认供应商</th><th>商品名称 / 编码</th><th>规格</th><th>当日待发需求</th><th>安全库存</th><th>当前可用库存</th><th>建议采购补货量</th></tr></thead>
+                <tbody>
+                @foreach($replenish->where('gap', '>', 0) as $g)
+                    <tr>
+                        <td>{{ $g->supplier_name ?: '待指定供应商' }}</td>
+                        <td><strong>{{ $g->name }}</strong>@if($g->sku) <small class="muted">· {{ $g->sku }}</small>@endif</td>
+                        <td>{{ $g->spec }}</td>
+                        <td>{{ Quantity::show($g->demand) }} {{ $g->measure }}</td>
+                        <td class="muted">{{ $g->safety_stock > 0 ? Quantity::show($g->safety_stock).' '.$g->measure : '—' }}</td>
+                        <td @class(['stock-warning' => $g->tracked && $g->stock <= 0])>{{ $g->tracked ? Quantity::show($g->stock).' '.$g->measure : '未建账 (按0计)' }}</td>
+                        <td class="stock-warning"><strong>+{{ Quantity::show($g->gap) }} {{ $g->measure }}</strong></td>
+                    </tr>
+                @endforeach
+                </tbody>
+            </table></div>
+        </section>
+        @endif
+
+        <section class="panel">
+            <header class="panel-head-row">
+                <div>
+                    <h2>采购与仓库分播总表</h2>
+                    <p class="panel-sub">汇总 {{ $day }} 各商品应拣总量及客户分播明细。</p>
+                </div>
+                @if($summary->isNotEmpty())
+                    <a class="button" href="/admin/summary/picklist?day={{ $day }}">打开打印版分拣单</a>
+                @endif
+            </header>
+            <div class="table-wrap"><table>
+                <thead><tr><th>分类</th><th>商品</th><th>规格</th><th>订购总量</th><th>当前库存</th><th>各客户分播明细</th></tr></thead>
                 <tbody>
                 @forelse($summary as $r)
-                    <tr><td><strong>{{ $r->name }}</strong></td><td>{{ $r->spec }}</td><td><strong>{{ Quantity::show($r->total) }}</strong> {{ $r->measure }}</td></tr>
+                    <tr>
+                        <td><span class="tag neutral">{{ $r->category }}</span></td>
+                        <td><strong>{{ $r->name }}</strong>@if($r->sku) <small class="muted">· {{ $r->sku }}</small>@endif</td>
+                        <td>{{ $r->spec }}</td>
+                        <td><strong>{{ Quantity::show($r->total) }}</strong> {{ $r->measure }}</td>
+                        <td @class(['stock-warning' => $r->gap > 0])>{{ $r->tracked ? Quantity::show($r->stock).' '.$r->measure : '未建账' }}@if($r->gap > 0)<br><small class="stock-warning">缺 {{ Quantity::show($r->gap) }}</small>@endif</td>
+                        <td class="muted" style="white-space:normal;min-width:220px">{{ $r->allocations_text }}</td>
+                    </tr>
                 @empty
-                    <tr><td colspan="3">@include('portal-pages.empty-state',['emptyTitle'=>'当天暂无有效订货单','emptyText'=>'切换送货日期，或等待单位提交采购清单。','emptyIcon'=>'<path d="M4.5 19.5V10"/><path d="M10 19.5V5"/><path d="M15.5 19.5v-6"/><path d="M2.5 19.5h19"/>'])</td></tr>
+                    <tr><td colspan="6">@include('portal-pages.empty-state',['emptyTitle'=>'当天暂无有效订货单','emptyText'=>'切换交付日期，或等待客户单位提交采购清单。','emptyIcon'=>'<path d="M4.5 19.5V10"/><path d="M10 19.5V5"/><path d="M15.5 19.5v-6"/><path d="M2.5 19.5h19"/>'])</td></tr>
                 @endforelse
                 </tbody>
             </table></div>
@@ -81,7 +137,7 @@ $progressLabels = ['submitted'=>'待配送','dispatching'=>'配送中','delivere
 
     <section @class(['panel','order-records'=>$hasTabs])>
         @if($hasTabs)
-        <div class="order-list-toolbar">
+        <div class="order-list-toolbar" style="flex-wrap:wrap;gap:10px">
             <nav class="order-tabs" aria-label="按订单状态筛选">
                 @foreach([''=>'全部订单']+$progressLabels as $value=>$label)
                     @php($query = array_filter($dateFilter+['status'=>$value]))
@@ -89,14 +145,25 @@ $progressLabels = ['submitted'=>'待配送','dispatching'=>'配送中','delivere
                 @endforeach
             </nav>
             @if($page==='deliveries')
-            <form id="delivery-print-selection" class="order-list-actions" method="get" action="/admin/deliveries/print"><button class="button">批量打印所选送货单</button></form>
+            <form id="delivery-print-selection" class="order-list-actions" method="get" action="/admin/deliveries/print" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                @csrf
+                @if($role==='admin' && $drivers->isNotEmpty())
+                    <select name="driver_id" aria-label="批量分配配送员" style="width:auto;min-width:130px;height:34px;min-height:34px;font-size:13px">
+                        <option value="">设为未分配</option>
+                        @foreach($drivers as $drv)<option value="{{ $drv->id }}">派给：{{ $drv->name }}</option>@endforeach
+                    </select>
+                    <button class="button" formmethod="post" formaction="/admin/deliveries/batch-driver">批量派单</button>
+                @endif
+                <button class="button" formmethod="post" formaction="/admin/deliveries/batch-dispatch">批量开始配送</button>
+                <button class="button">批量打印送货单</button>
+            </form>
             @endif
         </div>
         @else
         <header class="panel-head-row"><div><h2>单位订单</h2></div></header>
         @endif
         <div class="table-wrap"><table>
-            <thead><tr>@if($page==='deliveries')<th style="width:40px"><input type="checkbox" data-select-all-print aria-label="全选本页可打印订单" title="全选本页"></th><th>打印记录</th>@endif<th>订单号</th>@if($admin)<th>单位</th>@endif<th>交付方式</th><th>交付日期</th><th>状态</th><th style="width:100px">操作</th></tr></thead>
+            <thead><tr>@if($page==='deliveries')<th style="width:40px"><input type="checkbox" data-select-all-print aria-label="全选本页可操作订单" title="全选本页"></th><th>打印 / 配送员</th>@endif<th>订单号</th>@if($admin)<th>单位</th>@endif<th>交付方式</th><th>交付日期</th><th>状态</th><th style="width:100px">操作</th></tr></thead>
             <tbody>
             @forelse($orders as $order)
                 @php($progress = OrderRecords::progress($order))
@@ -104,7 +171,11 @@ $progressLabels = ['submitted'=>'待配送','dispatching'=>'配送中','delivere
                 <tr>
                     @if($page==='deliveries')
                     <td data-label="选择">@if($order->status!=='cancelled')<input type="checkbox" form="delivery-print-selection" name="ids[]" value="{{ $order->id }}" aria-label="选择 {{ $order->number }}">@endif</td>
-                    <td data-label="打印记录" class="muted">{{ $order->last_printed_at ?? '未打印' }} @if($order->last_printed_version && $order->last_printed_version!=$order->version)<strong class="stock-warning">需重打</strong>@endif</td>
+                    <td data-label="打印 / 配送员" class="muted">
+                        {{ $order->last_printed_at ? substr((string)$order->last_printed_at, 5, 11).' 已印' : '未打印' }}
+                        @if($order->last_printed_version && $order->last_printed_version!=$order->version)<strong class="stock-warning">需重打</strong>@endif
+                        @if(!empty($order->driver_name))<br><small>配送员：{{ $order->driver_name }}</small>@endif
+                    </td>
                     @endif
                     <td data-label="订单号"><strong>{{ $order->number }}</strong>@if($order->source_order_id) <span class="tag neutral">补送</span>@endif</td>
                     @if($admin)<td class="admin-unit">{{ $order->unit_name }}</td>@endif
