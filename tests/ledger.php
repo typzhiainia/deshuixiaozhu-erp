@@ -41,7 +41,8 @@ foreach (['unit-1'=>350,'entity-1'=>300] as $subject=>$expected) {
 // Console rendering skips Laravel's ShareErrorsFromSession middleware.
 $data['errors'] ??= new \Illuminate\Support\ViewErrorBag();
 $html = view('accounts',$data)->render();
+$text = strip_tags($html);
 foreach (['¥8.02','超收 ¥0.48','合并对账单','待核算','集团 · 对账单','已作废'] as $label) {
-    if (!str_contains($html,$label)) throw new RuntimeException($label);
+    if (!str_contains($text,$label)) throw new RuntimeException($label);
 }
 echo "Ledger OK\n";
