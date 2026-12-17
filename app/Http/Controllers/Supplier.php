@@ -37,10 +37,12 @@ class Supplier
 
         $todayStr = today()->toDateString();
         $soonStr = today()->addDays(30)->toDateString();
+        $recentDeliveryCutoff = today()->subDays(90)->toDateString();
         $expiringCount = DB::table('delivery_batches as b')
             ->join('order_lines as l', 'l.id', '=', 'b.order_line_id')
             ->join('orders as o', 'o.id', '=', 'l.order_id')
             ->where('o.status', '!=', 'cancelled')
+            ->where('o.delivery_date', '>=', $recentDeliveryCutoff)
             ->whereNotNull('b.expires_on')
             ->where('b.expires_on', '>=', $todayStr)
             ->where('b.expires_on', '<=', $soonStr)
@@ -49,6 +51,7 @@ class Supplier
             ->join('order_lines as l', 'l.id', '=', 'b.order_line_id')
             ->join('orders as o', 'o.id', '=', 'l.order_id')
             ->where('o.status', '!=', 'cancelled')
+            ->where('o.delivery_date', '>=', $recentDeliveryCutoff)
             ->whereNotNull('b.expires_on')
             ->where('b.expires_on', '<', $todayStr)
             ->count();
@@ -86,8 +89,8 @@ class Supplier
                 ->join('order_lines as l', 'l.id', '=', 'b.order_line_id')
                 ->join('orders as o', 'o.id', '=', 'l.order_id')
                 ->when($lot !== null && $lot !== '', fn ($query) => $query->where('b.lot', $lot))
-                ->when($expiryFilter === 'expiring', fn ($query) => $query->where('o.status', '!=', 'cancelled')->whereNotNull('b.expires_on')->whereBetween('b.expires_on', [$todayStr, $soonStr]))
-                ->when($expiryFilter === 'expired', fn ($query) => $query->where('o.status', '!=', 'cancelled')->whereNotNull('b.expires_on')->where('b.expires_on', '<', $todayStr))
+                ->when($expiryFilter === 'expiring', fn ($query) => $query->where('o.status', '!=', 'cancelled')->where('o.delivery_date', '>=', $recentDeliveryCutoff)->whereNotNull('b.expires_on')->whereBetween('b.expires_on', [$todayStr, $soonStr]))
+                ->when($expiryFilter === 'expired', fn ($query) => $query->where('o.status', '!=', 'cancelled')->where('o.delivery_date', '>=', $recentDeliveryCutoff)->whereNotNull('b.expires_on')->where('b.expires_on', '<', $todayStr))
                 ->select('b.*', 'l.name', 'l.measure', 'o.number', 'o.id as order_id', 'o.unit_name', 'o.delivery_date')
                 ->when($expiryFilter !== '', fn ($q) => $q->orderBy('b.expires_on'), fn ($q) => $q->latest('b.id'))
                 ->paginate(20, ['*'], 'batch_page')->withQueryString()

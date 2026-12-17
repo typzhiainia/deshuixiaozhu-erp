@@ -12,9 +12,24 @@ $drivers = $drivers ?? collect();
 @endphp
 
 @if($page==='summary')
+@php
+    $wechatSummaryLines = [
+        "【采购汇总单 · {$day}】",
+        '共 '.$orders->count().' 单（'.$orders->unique('unit_id')->count().' 家单位）· '.$summary->count().' 种商品',
+    ];
+    foreach ($summary as $idx => $r) {
+        $gapNote = ($r->gap ?? 0) > 0 ? '（缺 '.Quantity::show($r->gap).'）' : '';
+        $alloc = !empty($r->allocations_text) ? ' ｜ '.$r->allocations_text : '';
+        $wechatSummaryLines[] = ($idx + 1).'. '.$r->name.'（'.$r->spec.'）：'.Quantity::show($r->total).' '.$r->measure.$gapNote.$alloc;
+    }
+    $wechatSummaryText = implode("\n", $wechatSummaryLines);
+@endphp
 <header class="page-head">
     <div><h1>采购汇总与备货</h1><p>按交付日汇总各客户订货需求，联动当前库存核算补货净缺口，并支持打印仓库总拣分播单。</p></div>
     <div class="page-head-actions">
+        @if($summary->isNotEmpty())
+            <button type="button" class="button" data-copy-text="{{ $wechatSummaryText }}" data-copy-label="微信采购单">复制微信采购单</button>
+        @endif
         <a class="button" href="/admin/summary/picklist?day={{ $day }}">打印仓库分拣单</a>
         <a class="primary button export-button" href="/admin/export?day={{ $day }}">导出采购与补货 Excel</a>
     </div>

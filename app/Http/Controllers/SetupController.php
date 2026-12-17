@@ -133,6 +133,7 @@ class SetupController
     {
         $data = $request->validate([
             'company_name' => 'required|string|max:40',
+            'theme_color' => ['nullable', Rule::in(array_keys(SystemSettings::THEMES))],
             'welcome_title' => 'required|string|max:60',
             'welcome_subtitle' => 'nullable|string|max:180',
             'login_tip' => 'required|string|max:120',
@@ -147,8 +148,10 @@ class SetupController
             $loginPoints = SystemSettings::defaultLoginPoints();
         }
 
+        $themeColor = $data['theme_color'] ?? (string) (SystemSettings::get('theme_color') ?: 'emerald');
         $payload = [
             'company_name' => trim($data['company_name']),
+            'theme_color' => $themeColor,
             'welcome_title' => trim($data['welcome_title']),
             'welcome_subtitle' => trim((string) ($data['welcome_subtitle'] ?? '')),
             'login_tip' => trim($data['login_tip']),
@@ -174,6 +177,7 @@ class SetupController
                 SystemSettings::save($payload);
                 OperationLog::record($request->user()->id, '更新企业信息与品牌', $payload['company_name'], [
                     '企业名称' => $payload['company_name'],
+                    '主题配色' => SystemSettings::THEMES[$payload['theme_color']]['label'] ?? $payload['theme_color'],
                     '欢迎标题' => $payload['welcome_title'],
                     '更新Logo' => $newPath !== null,
                     '恢复默认Logo' => $removeLogo && $newPath === null,

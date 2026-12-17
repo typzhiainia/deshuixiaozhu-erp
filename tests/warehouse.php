@@ -75,7 +75,7 @@ try {
     // =========================================================
     // 1. V1.3.4 对齐验证：运行版本与在线提醒版本分离 + 企业品牌同步 + 更新中心双能力渲染
     // =========================================================
-    checkWh(config('updates.version') === '1.3.5', 'Expected config version 1.3.5, got '.config('updates.version'));
+    checkWh(str_starts_with((string) config('updates.version'), '1.3.5'), 'Expected config version 1.3.5.x, got '.config('updates.version'));
 
     $updateCtrl = new UpdateController();
     $updateCtrl->publishNotice($makeReq($admin, 'POST', '/admin/updates/notice', [
@@ -84,10 +84,10 @@ try {
     ]));
     $buildInfo = UpdateController::currentBuildInfo();
     checkWh(
-        $buildInfo['version'] === '1.3.5'
+        $buildInfo['version'] === (string) config('updates.version')
         && $buildInfo['notice_version'] === '9.9.9-hotfix'
         && $buildInfo['notes'] === '前端缓存刷新公告测试',
-        'currentBuildInfo must keep running version 1.3.5 separate from notice_version: '.json_encode($buildInfo)
+        'currentBuildInfo must keep running version separate from notice_version: '.json_encode($buildInfo)
     );
     $updatesHtml = $updateCtrl->index($makeReq($admin, 'GET', '/admin/updates'))->render();
     checkWh(
@@ -502,6 +502,91 @@ try {
         'Dashboard tasks missing low-stock or batch expiry alert links'
     );
     echo "  [6] 批次效期与工作台预警：30天临期筛选、已过期筛选与工作台待办联动 ✓\n";
+
+    // 7. V1.3.5.1 回归验证：零库存盘盈成本、无差异盘点日志、拣货单排除已送达、批量派单跳过已发车、供应商名含斜杠导出
+    // 7a. 零库存盘盈应沿用历史入库成本而非销售价
+    $zeroCostProdId = DB::table('products')->insertGetId([
+        'sku' => 'SKU-ZERO-GAIN',
+        'name' => '零库存测试菜',
+        'category' => '叶菜类',
+        'spec' => '500g/份',
+        'measure' => '份',
+        'price_cents' => 2500, // 销售价 25 元
+        'tax_rate_bp' => 900,
+        'active' => true,
+        'trace_required' => false,
+    ]);
+    Inventory::record([
+        'token' => (string) Str::uuid(),
+        'kind' => 'purchase',
+        'product_id' => $zeroCostProdId,
+        'quantity' => '10',
+        'unit_cost' => '8.50',
+        'supplier_id' => $supplierAId,
+        'note' => '测试入库',
+    ], $admin->id);
+    Inventory::record([
+        'token' => (string) Str::uuid(),
+        'kind' => 'loss',
+        'product_id' => $zeroCostProdId,
+        'quantity' => '10',
+        'note' => '清空库存至0',
+    ], $admin->id);
+    $zeroGainToken = (string) Str::uuid();
+    $zeroGainRes = Inventory::stocktake([$zeroCostProdId => 200], $zeroGainToken, '零库存盘盈测试', $admin->id);
+    checkWh($zeroGainRes['gain'] === 1, 'Zero-stock stocktake gain count mismatch');
+    $zeroGainMove = DB::table('stock_movements')->where('product_id', $zeroCostProdId)->latest('id')->first();
+    checkWh((int) $zeroGainMove->unit_cost_cents === 850, 'Zero-stock gain should use historical inbound cost 850 instead of selling price 2500');
+
+    // 7b. 无差异盘点不写 operation_logs
+    $noDiffToken = (string) Str::uuid();
+    $noDiffRes = Inventory::stocktake([$zeroCostProdId => 200], $noDiffToken, '无差异盘点测试', $admin->id);
+    checkWh($noDiffRes['adjusted'] === 0, 'Zero-diff stocktake should adjust 0 items');
+    checkWh(!DB::table('operation_logs')->where('target', '盘点单 '.$noDiffToken)->exists(), 'Zero-diff stocktake should not write operation_logs');
+
+    // 7c. 拣货单排除已送达订单
+    $picklistRes = $reportCtrl->picklist($makeReq($admin, 'GET', '/admin/procurement/picklist', ['day' => today()->toDateString()]));
+    $picklistOrders = collect($picklistRes->getData()['orders']);
+    checkWh(!$picklistOrders->pluck('status')->contains('delivered'), 'Picklist should exclude delivered orders');
+
+    // 7d. 批量派单跳过已发车订单
+    $sampleOrder = DB::table('orders')->first();
+    $dispatchedOrderId = DB::table('orders')->insertGetId([
+        'number' => 'ORD-DISPATCHED-TEST',
+        'unit_id' => $sampleOrder->unit_id,
+        'unit_name' => $sampleOrder->unit_name,
+        'billing_entity_id' => $sampleOrder->billing_entity_id,
+        'user_id' => $admin->id,
+        'delivery_date' => today()->toDateString(),
+        'cutoff_at' => $sampleOrder->cutoff_at,
+        'contact' => $sampleOrder->contact,
+        'phone' => $sampleOrder->phone,
+        'address' => $sampleOrder->address,
+        'status' => 'submitted',
+        'submit_token' => (string) Str::uuid(),
+        'dispatched_at' => now(),
+        'version' => 1,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+    $beforeVer = (int) DB::table('orders')->whereId($dispatchedOrderId)->value('version');
+    $staffCtrl->batchAssign($makeReq($admin, 'POST', '/admin/orders/batch-assign', [
+        'ids' => [(int) $dispatchedOrderId],
+        'driver_id' => '',
+    ]));
+    checkWh((int) DB::table('orders')->whereId($dispatchedOrderId)->value('version') === $beforeVer, 'batchAssign should skip already-dispatched orders');
+
+    // 7e. 供应商名称含斜杠导出对账单不报错
+    $slashSupId = DB::table('upstream_suppliers')->insertGetId([
+        'name' => 'A/B测试\\供应商',
+        'category' => '综合',
+        'contact' => '张三',
+        'phone' => '13800000000',
+        'active' => true,
+    ]);
+    $slashExport = $finCtrl->supplierExport($makeReq($admin, 'GET', "/admin/finance/suppliers/{$slashSupId}/export"), (int) $slashSupId);
+    checkWh($slashExport->getStatusCode() === 200, 'Supplier statement export with slash in name failed');
+    echo "  [7] V1.3.5.1 修复回归：零库存盘盈成本、无差异日志、拣货单口径、派单拦截、文件名转义 ✓\n";
 
     echo "Warehouse V1.3.5 OK\n";
 } finally {

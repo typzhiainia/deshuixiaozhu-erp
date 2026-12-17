@@ -24,7 +24,7 @@ class ProcurementReportController
 
     public function picklist(Request $request)
     {
-        [$day, $orders, $summary] = $this->summaryData($request);
+        [$day, $orders, $summary] = $this->summaryData($request, true);
         return view('picklist-print', compact('day', 'orders', 'summary'));
     }
 
@@ -98,13 +98,13 @@ class ProcurementReportController
         )->deleteFileAfterSend();
     }
 
-    private function summaryData(Request $request): array
+    private function summaryData(Request $request, bool $onlySubmitted = false): array
     {
         $request->validate(['day' => 'nullable|date_format:Y-m-d']);
         $day = $request->query('day') ?: Schedule::firstDay();
         $orders = DB::table('orders')
             ->where('delivery_date', $day)
-            ->where('status', '!=', 'cancelled')
+            ->when($onlySubmitted, fn ($q) => $q->where('status', 'submitted'), fn ($q) => $q->where('status', '!=', 'cancelled'))
             ->orderBy('unit_name')
             ->orderBy('id')
             ->get();

@@ -96,16 +96,27 @@ class Inventory
                 if ($diff > 0) {
                     $unitCost = $book > 0
                         ? intdiv((int) $last->balance_cents * 100 + intdiv($book, 2), $book)
-                        : ((int) ($last->unit_cost_cents ?? $product->price_cents ?? 0));
+                        : ((int) ($last->unit_cost_cents
+                            ?? DB::table('stock_movements')
+                                ->where('product_id', $pid)
+                                ->whereNotNull('unit_cost_cents')
+                                ->latest('id')
+                                ->value('unit_cost_cents')
+                            ?? $product->price_cents
+                            ?? 0));
                     $val = Billing::line($unitCost, $diff);
+                    $itemToken = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(md5($token.':'.$pid), 4));
                     self::post($product, $last, 'gain', $diff, $val, $actor, [
                         'note' => $cleanNote,
                         'unit_cost_cents' => $unitCost,
+                        'token' => $itemToken,
                     ]);
                     $gain++;
                 } else {
+                    $itemToken = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(md5($token.':'.$pid), 4));
                     self::post($product, $last, 'short', $diff, null, $actor, [
                         'note' => $cleanNote,
+                        'token' => $itemToken,
                     ]);
                     $short++;
                 }
@@ -119,13 +130,15 @@ class Inventory
                 ];
             }
 
-            OperationLog::record($actor, '批量库存盘点', '盘点单 '.$token, [
-                '调整品种数' => $adjusted,
-                '盘盈品种' => $gain,
-                '盘亏品种' => $short,
-                '备注' => $cleanNote,
-                '明细（百分之一单位）' => $details,
-            ]);
+            if ($adjusted > 0) {
+                OperationLog::record($actor, '批量库存盘点', '盘点单 '.$token, [
+                    '调整品种数' => $adjusted,
+                    '盘盈品种' => $gain,
+                    '盘亏品种' => $short,
+                    '备注' => $cleanNote,
+                    '明细（百分之一单位）' => $details,
+                ]);
+            }
 
             return ['adjusted' => $adjusted, 'gain' => $gain, 'short' => $short];
         }, 3);

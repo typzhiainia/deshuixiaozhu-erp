@@ -13,6 +13,13 @@ class SystemSettings
         'pickup' => '客户到仓自提',
     ];
 
+    public const THEMES = [
+        'emerald' => ['label' => '翡翠绿', 'desc' => '清爽生鲜与通用商贸默认色', 'swatch' => '#0b7a3c'],
+        'ocean' => ['label' => '商务深蓝', 'desc' => '政企集采与工业批发风格', 'swatch' => '#1d4ed8'],
+        'slate' => ['label' => '极简炭黑', 'desc' => '现代克制 SaaS 极简风格', 'swatch' => '#1e293b'],
+        'amber' => ['label' => '暖棕大地', 'desc' => '农产食品与餐饮供应链风格', 'swatch' => '#b45309'],
+    ];
+
     public const PRESETS = [
         'general' => [
             'label' => '通用商贸批发',
@@ -109,8 +116,13 @@ class SystemSettings
             : 'general';
         $base = self::defaultsFor($presetKey);
 
+        $themeKey = isset($stored['theme_color'], self::THEMES[$stored['theme_color']])
+            ? $stored['theme_color']
+            : 'emerald';
+
         $merged = [
             'industry_preset' => $presetKey,
+            'theme_color' => $themeKey,
             'company_name' => self::str($stored, 'company_name', (string) config('app.name')),
             'company_logo' => self::str($stored, 'company_logo', ''),
             'welcome_title' => self::str($stored, 'welcome_title', '您好，管理员'),
@@ -167,6 +179,7 @@ class SystemSettings
         $preset = self::PRESETS[$presetKey] ?? self::PRESETS['general'];
         return [
             'industry_preset' => isset(self::PRESETS[$presetKey]) ? $presetKey : 'general',
+            'theme_color' => 'emerald',
             'company_name' => (string) config('app.name'),
             'company_logo' => '',
             'welcome_title' => '您好，管理员',
@@ -205,6 +218,7 @@ class SystemSettings
     {
         $defaults = self::defaultsFor($presetKey);
         unset(
+            $defaults['theme_color'],
             $defaults['company_name'],
             $defaults['company_logo'],
             $defaults['welcome_title'],

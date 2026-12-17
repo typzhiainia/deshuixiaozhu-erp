@@ -1,5 +1,32 @@
+@php
+    $wechatStmtLines = [
+        "【月度对账单 · {$period}】",
+        "结算主体：{$name}",
+        ($pending ? '已计价含税合计：' : '应收含税合计：').\App\Services\Billing::show($amount),
+    ];
+    if (($taxAmount ?? 0) > 0) {
+        $wechatStmtLines[] = '不含税：'.\App\Services\Billing::show($netAmount).' · 税额：'.\App\Services\Billing::show($taxAmount);
+    }
+    if ($statement) {
+        $wechatStmtLines[] = '已收：'.\App\Services\Billing::show($paid).' · 待收：'.\App\Services\Billing::show(max(0, $amount - $paid));
+    }
+    if (!empty($rows)) {
+        $wechatStmtLines[] = '实送明细（共 '.count($rows).' 笔）：';
+        foreach (array_slice($rows, 0, 25) as $r) {
+            $qtyStr = $r['quantity'] === null ? '—' : \App\Services\Quantity::show($r['quantity']).$r['measure'];
+            $wechatStmtLines[] = '- '.substr((string) $r['day'], 5).' '.$r['name'].' '.$qtyStr.' × '.\App\Services\Billing::show($r['price']).' = '.\App\Services\Billing::show($r['amount']);
+        }
+        if (count($rows) > 25) {
+            $wechatStmtLines[] = '……其余 '.(count($rows) - 25).' 笔请见导出 Excel 对账单。';
+        }
+    }
+    $wechatStmtText = implode("\n", $wechatStmtLines);
+@endphp
 <div class="page-head"><div><h1>月度对账单</h1><p>{{ $name }} · {{ $period }} · {{ $unitOnly ? '仅本单位明细' : ($statement ? ($statement->invoice_path ? '已开票' : '已确认') : '待核对') }}</p></div>
-<a class="button export-button no-print" href="/admin/statements/{{ $subject }}/export?period={{ $period }}">导出 Excel</a></div>
+<div class="page-head-actions no-print">
+    <button type="button" class="button" data-copy-text="{{ $wechatStmtText }}" data-copy-label="微信对账单">复制微信对账单</button>
+    <a class="button export-button" href="/admin/statements/{{ $subject }}/export?period={{ $period }}">导出 Excel</a>
+</div></div>
 <section class="panel">
     <h2>实送明细</h2>
     <p class="amount-box">

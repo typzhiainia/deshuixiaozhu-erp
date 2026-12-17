@@ -68,6 +68,24 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
         <label class="span">登录页特色亮点（换行或逗号分隔，最多 4 条）
             <textarea name="login_points" rows="2" maxlength="400">{{ old('login_points', implode("\n", $settings['login_points'])) }}</textarea>
         </label>
+        <div class="span">
+            <span class="field-group-label">全站主题配色（点击可实时预览，保存后同步至侧边栏、按钮与登录页）</span>
+            <div class="theme-picker" role="radiogroup" aria-label="全站主题配色">
+                @php
+                    $selectedTheme = old('theme_color', $settings['theme_color'] ?? 'emerald');
+                @endphp
+                @foreach(SystemSettings::THEMES as $tKey => $tMeta)
+                    <label class="theme-option">
+                        <input type="radio" name="theme_color" value="{{ $tKey }}" @checked($selectedTheme === $tKey) data-theme-preview="{{ $tKey }}">
+                        <span class="theme-swatch" style="background:{{ $tMeta['swatch'] }}" aria-hidden="true"></span>
+                        <span class="theme-meta">
+                            <strong>{{ $tMeta['label'] }}</strong>
+                            <small>{{ $tMeta['desc'] }}</small>
+                        </span>
+                    </label>
+                @endforeach
+            </div>
+        </div>
         <div class="end"><button class="primary">保存企业信息</button></div>
     </form>
 </section>

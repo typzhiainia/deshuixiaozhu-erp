@@ -86,7 +86,9 @@ class StaffController
             $skipped = 0;
             $now = now();
             foreach ($orders as $order) {
-                if ($order->status !== 'submitted') {
+                if ($order->status !== 'submitted'
+                    || $order->dispatched_at !== null
+                    || in_array($order->delivery_mode ?? 'self', ['express', 'pickup'], true)) {
                     $skipped++;
                     continue;
                 }

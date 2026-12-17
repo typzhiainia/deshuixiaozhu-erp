@@ -31,12 +31,32 @@ document.addEventListener('keydown', event => {
     for (const pop of toolPops) pop.removeAttribute('open');
 });
 
-/* 悬浮 Toast 提示：自动淡出 + 手动关闭 */
+/* 悬浮 Toast 提示：自动淡出 + 手动关闭 + 通用动态弹出 */
 function dismissToast(toast) {
     if (!toast || toast.dataset.closing === 'true') return;
     toast.dataset.closing = 'true';
     toast.classList.add('is-leaving');
     window.setTimeout(() => toast.remove(), 220);
+}
+function showToast(message, isError = false) {
+    let stack = document.querySelector('[data-toast-stack]');
+    if (!stack) {
+        stack = document.createElement('div');
+        stack.className = 'toast-stack no-print';
+        stack.setAttribute('data-toast-stack', '');
+        stack.setAttribute('aria-live', 'polite');
+        document.body.append(stack);
+    }
+    const toast = document.createElement('div');
+    toast.className = 'toast ' + (isError ? 'toast-error' : 'toast-success');
+    toast.setAttribute('role', isError ? 'alert' : 'status');
+    toast.setAttribute('data-toast', '');
+    toast.innerHTML = isError
+        ? '<span class="toast-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></svg></span><div class="toast-body"></div><button type="button" class="toast-close" data-toast-close aria-label="关闭提示">×</button>'
+        : '<span class="toast-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.4 2.4 4.8-5.2"/></svg></span><div class="toast-body"></div><button type="button" class="toast-close" data-toast-close aria-label="关闭提示">×</button>';
+    toast.querySelector('.toast-body').textContent = message;
+    stack.append(toast);
+    window.setTimeout(() => dismissToast(toast), isError ? 4500 : 3200);
 }
 for (const toast of document.querySelectorAll('[data-toast]')) {
     const ms = Number(toast.dataset.autohide || 0);
@@ -45,6 +65,52 @@ for (const toast of document.querySelectorAll('[data-toast]')) {
 document.addEventListener('click', event => {
     const closeBtn = event.target.closest('[data-toast-close]');
     if (closeBtn) dismissToast(closeBtn.closest('[data-toast]'));
+});
+
+/* 一键复制纯文本（微信采购单 / 微信对账单） */
+document.addEventListener('click', async event => {
+    const btn = event.target.closest('[data-copy-text]');
+    if (!btn) return;
+    const text = btn.dataset.copyText || '';
+    const label = btn.dataset.copyLabel || '内容';
+    if (!text) return;
+    try {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+        } else {
+            const area = document.createElement('textarea');
+            area.value = text;
+            area.style.position = 'fixed';
+            area.style.opacity = '0';
+            document.body.append(area);
+            area.select();
+            document.execCommand('copy');
+            area.remove();
+        }
+        showToast(`已复制${label}，可直接粘贴到微信发送`);
+    } catch {
+        showToast(`复制${label}失败，请检查浏览器剪贴板权限`, true);
+    }
+});
+
+/* 订单详情：一键按订购量填满实送数量 */
+document.addEventListener('click', event => {
+    const btn = event.target.closest('[data-fill-requested]');
+    if (!btn) return;
+    const inputs = [...document.querySelectorAll('[data-actual-input]')];
+    if (!inputs.length) return;
+    for (const input of inputs) {
+        input.value = input.dataset.requested || '0';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    showToast(`已按订购数量填满全部 ${inputs.length} 行实送数量`);
+});
+
+/* 基础设置：主题配色点击实时预览 */
+document.addEventListener('change', event => {
+    const radio = event.target.closest('[data-theme-preview]');
+    if (!radio) return;
+    document.documentElement.dataset.theme = radio.dataset.themePreview || 'emerald';
 });
 
 /* 现代确认弹窗（替代原生 window.confirm） */
@@ -1043,23 +1109,26 @@ for (const actualInput of document.querySelectorAll('[data-actual-input]')) {
     syncShortage();
 }
 
-/* 全站新版本静默检测：发现服务器发版后弹出「立即刷新」卡片 */
+/* 全站新版本静默检测：发现服务器发版后弹出「立即刷新」卡片（支持发版前本地预览） */
 (() => {
     const initialBuild = document.body.dataset.appBuild;
-    if (!initialBuild) return;
     let lastCheckedAt = Date.now();
     let dismissedBuild = '';
     let activePrompt = null;
 
-    function showUpdatePrompt(info) {
-        if (activePrompt || dismissedBuild === info.build) return;
+    function showUpdatePrompt(info, isPreview = false) {
+        if (!isPreview && (activePrompt || dismissedBuild === info.build)) return;
+        if (isPreview && activePrompt) {
+            activePrompt.remove();
+            activePrompt = null;
+        }
         const card = document.createElement('div');
         card.className = 'update-prompt no-print';
         card.setAttribute('role', 'status');
         card.setAttribute('aria-live', 'polite');
 
         const title = document.createElement('strong');
-        title.textContent = `发现系统新版本 V${info.notice_version || info.version}`;
+        title.textContent = (isPreview ? '【预览】' : '') + `发现系统新版本 V${info.notice_version || info.version}`;
         const desc = document.createElement('p');
         desc.textContent = info.notes ? info.notes : '服务器已完成更新，刷新页面即可使用最新功能与界面。';
 
@@ -1069,9 +1138,9 @@ for (const actualInput of document.querySelectorAll('[data-actual-input]')) {
         const laterBtn = document.createElement('button');
         laterBtn.type = 'button';
         laterBtn.className = 'button';
-        laterBtn.textContent = '稍后提醒';
+        laterBtn.textContent = isPreview ? '关闭预览' : '稍后提醒';
         laterBtn.addEventListener('click', () => {
-            dismissedBuild = info.build;
+            if (!isPreview) dismissedBuild = info.build;
             card.remove();
             activePrompt = null;
         });
@@ -1081,6 +1150,12 @@ for (const actualInput of document.querySelectorAll('[data-actual-input]')) {
         refreshBtn.className = 'primary';
         refreshBtn.textContent = '立即刷新';
         refreshBtn.addEventListener('click', () => {
+            if (isPreview) {
+                card.remove();
+                activePrompt = null;
+                showToast('预览完成：实际推送后用户点击此按钮将立即刷新页面');
+                return;
+            }
             refreshBtn.disabled = true;
             refreshBtn.textContent = '正在刷新…';
             window.location.reload();
@@ -1091,6 +1166,19 @@ for (const actualInput of document.querySelectorAll('[data-actual-input]')) {
         document.body.append(card);
         activePrompt = card;
     }
+
+    document.addEventListener('click', event => {
+        const previewBtn = event.target.closest('[data-preview-update]');
+        if (!previewBtn) return;
+        const drawer = previewBtn.closest('.ui-drawer');
+        const form = previewBtn.closest('form');
+        const ver = form?.querySelector('input[name="version"]')?.value.trim() || document.body.dataset.appVersion || '1.3.5.1';
+        const notes = form?.querySelector('textarea[name="notes"]')?.value.trim() || '';
+        if (drawer) closeDrawer(drawer);
+        showUpdatePrompt({ version: ver, notice_version: ver, notes, build: '__preview__' }, true);
+    });
+
+    if (!initialBuild) return;
 
     async function checkAppVersion() {
         lastCheckedAt = Date.now();

@@ -175,6 +175,7 @@ $ready = $newer && !empty($latest['ready']) && !empty($latest['digest']) && $che
             </div>
             <footer class="ui-drawer-foot">
                 <button type="button" class="button" data-drawer-close>取消</button>
+                <button type="button" class="button" data-preview-update>先预览弹窗</button>
                 <button class="primary">立即推送提醒</button>
             </footer>
         </form>

@@ -129,7 +129,14 @@ use App\Services\SystemSettings;
 <label>订货备注<textarea name="note" maxlength="500" rows="2">{{ old('note',$order->note) }}</textarea></label>
 @elseif($order->note)<p>订货备注　{{ $order->note }}</p>@endif
 @if($correcting)<label class="no-print">更正原因<input name="reason" maxlength="200" required></label>@endif
-@if($editable || $deliverable)<button class="primary no-print">{{ $correcting?'保存实送更正':($deliverable?'登记实送并完成订单':'保存改单') }}</button>@endif
+@if($editable || $deliverable)
+<div class="detail-form-actions no-print">
+    <button class="primary">{{ $correcting?'保存实送更正':($deliverable?'登记实送并完成订单':'保存改单') }}</button>
+    @if($deliverable)
+        <button type="button" class="button" data-fill-requested>一键按订购量填满实送</button>
+    @endif
+</div>
+@endif
 </form>
 @if($editable)<form class="cancel-form no-print" method="post" action="/orders/{{ $order->id }}/cancel" data-confirm="确定撤销此订货单？">@csrf<input type="hidden" name="version" value="{{ $order->version }}"><button class="danger">撤销订货单</button></form>@endif
 @if($role==='admin' && $order->status==='submitted' && !$order->source_order_id)

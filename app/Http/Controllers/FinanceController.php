@@ -337,13 +337,15 @@ class FinanceController
             ];
         }
 
+        $safeName = trim((string) preg_replace('/[\/\\\\:*?"<>|\r\n]+/u', '-', $sup->name), '- ') ?: 'supplier';
+
         return response()->download(
             Workbook::make([
                 '供应商对账汇总' => $summary,
                 '入库与退货明细' => $moveRows,
                 '付款核销记录' => $payRows,
             ]),
-            '供应商对账单-'.$sup->name.'-'.$period.'.xlsx',
+            '供应商对账单-'.$safeName.'-'.$period.'.xlsx',
             ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
         )->deleteFileAfterSend();
     }

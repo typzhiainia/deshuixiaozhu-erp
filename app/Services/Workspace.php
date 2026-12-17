@@ -18,6 +18,7 @@ class Workspace
             'logo' => SystemSettings::logoUrl($settings['company_logo']),
             'loginTip' => $settings['login_tip'],
             'loginPoints' => $settings['login_points'],
+            'theme' => $settings['theme_color'] ?? 'emerald',
         ];
 
         if (!$user) {
