@@ -38,6 +38,8 @@ foreach (['unit-1'=>350,'entity-1'=>300] as $subject=>$expected) {
     $view = (new Statements)->show($request,$subject);
     if ($view['paid'] !== $expected) throw new RuntimeException($subject);
 }
+// Console rendering skips Laravel's ShareErrorsFromSession middleware.
+$data['errors'] ??= new \Illuminate\Support\ViewErrorBag();
 $html = view('accounts',$data)->render();
 foreach (['¥8.02','超收 ¥0.48','合并对账单','待核算','集团 · 对账单','已作废'] as $label) {
     if (!str_contains($html,$label)) throw new RuntimeException($label);
