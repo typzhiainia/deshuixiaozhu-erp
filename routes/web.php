@@ -66,6 +66,7 @@ Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
     Route::post('/supplier/sites',[Supplier::class,'site']);
     Route::post('/supplier/prices',[Supplier::class,'price']);
     Route::get('/supplier/prices/export',[Supplier::class,'exportPrices']);
+    Route::get('/supplier/prices/quote',[Supplier::class,'quote']);
     Route::post('/supplier/prices/import',[Supplier::class,'importPrices']);
     Route::get('/summary',[ProcurementReportController::class,'summary']);
     Route::get('/summary/picklist',[ProcurementReportController::class,'picklist']);
@@ -84,6 +85,10 @@ Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
     Route::post('/orders/{id}/cancel',[OrderController::class,'adminCancel'])->whereNumber('id');
     Route::post('/orders/{id}/driver',[StaffController::class,'assign'])->whereNumber('id');
     Route::post('/deliveries/batch-driver',[StaffController::class,'batchAssign']);
+});
+Route::middleware(['auth','role:admin,driver,finance'])->prefix('admin')->group(function () {
+    Route::get('/containers',[\App\Http\Controllers\ContainerController::class,'index']);
+    Route::post('/containers',[\App\Http\Controllers\ContainerController::class,'store']);
 });
 Route::middleware(['auth','role:admin,driver'])->prefix('admin')->group(function () {
     Route::get('/deliveries',[FulfillmentController::class,'index']);

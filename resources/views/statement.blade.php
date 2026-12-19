@@ -8,7 +8,7 @@
         $wechatStmtLines[] = '不含税：'.\App\Services\Billing::show($netAmount).' · 税额：'.\App\Services\Billing::show($taxAmount);
     }
     if ($statement) {
-        $wechatStmtLines[] = '已收：'.\App\Services\Billing::show($paid).' · 待收：'.\App\Services\Billing::show(max(0, $amount - $paid));
+        $wechatStmtLines[] = '已结：'.\App\Services\Billing::show($paid).(($writeOff ?? 0) > 0 ? '（含抹零 '.\App\Services\Billing::show($writeOff).'）' : '').' · 待收：'.\App\Services\Billing::show(max(0, $amount - $paid));
     }
     if (!empty($rows)) {
         $wechatStmtLines[] = '实送明细（共 '.count($rows).' 笔）：';
@@ -85,7 +85,7 @@
 
 @if($statement)
 <section class="panel"><h2>发票与回款核对</h2>
-<p>应收 {{ \App\Services\Billing::show($amount) }} · 已收 {{ \App\Services\Billing::show($paid) }} · 待收 {{ \App\Services\Billing::show(max(0,$amount-$paid)) }}
+<p>应收 {{ \App\Services\Billing::show($amount) }} · 已结 {{ \App\Services\Billing::show($paid) }}@if(($writeOff ?? 0) > 0)（含抹零 {{ \App\Services\Billing::show($writeOff) }}）@endif · 待收 {{ \App\Services\Billing::show(max(0,$amount-$paid)) }}
 @if($paid>$amount) · 超收 {{ \App\Services\Billing::show($paid-$amount) }} @endif</p>
 @if($statement->invoice_amount_cents!==null)
 <p>票面金额 {{ \App\Services\Billing::show($statement->invoice_amount_cents) }} · 开票差额 {{ \App\Services\Billing::show($statement->invoice_amount_cents-$amount) }}</p>
@@ -95,12 +95,13 @@
 <input type="hidden" name="statement_id" value="{{ $statement->id }}">
 <input type="hidden" name="period" value="{{ $period }}">
 <input type="hidden" name="token" value="{{ \Illuminate\Support\Str::uuid() }}">
-<label>本次线下到账（元）<input name="amount" type="number" step="0.01" min="0.01" required></label>
+<label>本次线下到账（元）<input name="amount" type="number" step="0.01" min="0" required></label>
+<label>抹零（元，可选）<input name="write_off" type="number" step="0.01" min="0" placeholder="0.00"></label>
 <label>备注<input name="note" maxlength="200"></label><button class="primary">登记到账</button>
 </form>
 @endif
 @foreach($receipts as $receipt)
-<div>{{ $receipt->created_at }} · {{ \App\Services\Billing::show($receipt->amount_cents) }} · {{ $receipt->note }}
+<div>{{ $receipt->created_at }} · {{ \App\Services\Billing::show($receipt->amount_cents) }}@if(($receipt->write_off_cents ?? 0) > 0)（抹零 {{ \App\Services\Billing::show($receipt->write_off_cents) }}）@endif · {{ $receipt->note }}
 @if($receipt->voided_at) · 已作废
 @elseif($canManageStatement)
 <form method="post" action="/admin/receipts/{{ $receipt->id }}/void" class="filter">@csrf

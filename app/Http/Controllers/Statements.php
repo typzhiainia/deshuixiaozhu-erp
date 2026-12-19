@@ -30,8 +30,9 @@ class Statements
                     $query->orWhere(fn ($q) => $q->whereNull('statement_id')->where('unit_id', substr($subject, 5)));
                 }
             })->latest('id')->get() : collect();
-        $paid = $receipts->whereNull('voided_at')->sum('amount_cents');
-        return view('portal', compact('unitOnly', 'receipts', 'paid', 'subject', 'period', 'name', 'statement', 'rows', 'amount', 'netAmount', 'taxAmount', 'pending') + ['page' => 'statement']);
+        $paid = $receipts->whereNull('voided_at')->sum(fn ($r) => (int) $r->amount_cents + (int) ($r->write_off_cents ?? 0));
+        $writeOff = $receipts->whereNull('voided_at')->sum(fn ($r) => (int) ($r->write_off_cents ?? 0));
+        return view('portal', compact('unitOnly', 'receipts', 'paid', 'writeOff', 'subject', 'period', 'name', 'statement', 'rows', 'amount', 'netAmount', 'taxAmount', 'pending') + ['page' => 'statement']);
     }
 
     public function export(Request $request, string $subject)

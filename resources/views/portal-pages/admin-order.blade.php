@@ -52,7 +52,14 @@ use App\Services\SystemSettings;
                     <td>{{ $p->category }}</td>
                     <td><strong>{{ $p->name }}</strong>@if(!empty($p->sku))<br><small class="muted">{{ $p->sku }}</small>@endif</td>
                     <td>{{ $p->spec }}</td>
-                    <td>{{ Billing::show($p->effective_price_cents) }} / {{ $p->measure }}@if(($p->tax_rate_bp ?? 0) > 0)<br><small class="muted">税率 {{ Pricing::formatTaxRate((int)$p->tax_rate_bp) }}</small>@endif</td>
+                    <td>
+                        {{ Billing::show($p->effective_price_cents) }} / {{ $p->measure }}
+                        @if(($p->tax_rate_bp ?? 0) > 0)<br><small class="muted">税率 {{ Pricing::formatTaxRate((int)$p->tax_rate_bp) }}</small>@endif
+                        @if(isset($historyPrices[$p->id]))
+                            @php($hp = $historyPrices[$p->id])
+                            <br><small class="{{ $p->effective_price_cents < $hp['min_cents'] ? 'biz-alert' : 'muted' }}">上次 {{ Billing::show($hp['last_cents']) }}（{{ substr($hp['last_date'], 5) }}）· 最低 {{ Billing::show($hp['min_cents']) }}</small>
+                        @endif
+                    </td>
                     <td>
                         <input class="small-input" type="number" name="items[{{ $p->id }}]" step="0.01" min="0" max="999999.99" inputmode="decimal" value="{{ old('items.'.$p->id) }}" aria-label="{{ $p->name }}订购数量">
                         {{ $p->measure }}

@@ -214,12 +214,12 @@ class PayablesLedger
 
         $arReceipts = DB::table('receipts as r')->leftJoin('statements as s', 's.id', '=', 'r.statement_id')
             ->whereNull('r.voided_at')
-            ->select('s.subject', 'r.unit_id', 'r.period', 'r.amount_cents')
+            ->select('s.subject', 'r.unit_id', 'r.period', 'r.amount_cents', 'r.write_off_cents')
             ->cursor();
         foreach ($arReceipts as $r) {
             $key = $r->subject ?? 'unit-'.$r->unit_id;
             if (!isset($arMeta[$key])) continue;
-            $arPaid[$key][$r->period] = ($arPaid[$key][$r->period] ?? 0) + (int) $r->amount_cents;
+            $arPaid[$key][$r->period] = ($arPaid[$key][$r->period] ?? 0) + (int) $r->amount_cents + (int) ($r->write_off_cents ?? 0);
         }
 
         $receivables = [];

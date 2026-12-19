@@ -73,6 +73,34 @@ class OrderController
             return $product;
         })->filter(fn ($product) => $product->effective_price_cents !== null)->values();
 
+        $historyPrices = [];
+        if ($selectedUnitId) {
+            $deliveredLines = DB::table('order_lines as l')
+                ->join('orders as o', 'o.id', '=', 'l.order_id')
+                ->where('o.unit_id', $selectedUnitId)
+                ->where('o.status', 'delivered')
+                ->where('o.delivery_date', '>=', now()->subDays(180)->toDateString())
+                ->where('l.actual', '>', 0)
+                ->whereNotNull('l.price_cents')
+                ->orderByDesc('o.delivery_date')
+                ->orderByDesc('l.id')
+                ->select('l.product_id', 'l.price_cents', 'o.delivery_date')
+                ->cursor();
+            foreach ($deliveredLines as $hl) {
+                $pid = (int) $hl->product_id;
+                $pCents = (int) $hl->price_cents;
+                if (!isset($historyPrices[$pid])) {
+                    $historyPrices[$pid] = [
+                        'last_cents' => $pCents,
+                        'last_date' => (string) $hl->delivery_date,
+                        'min_cents' => $pCents,
+                    ];
+                } elseif ($pCents < $historyPrices[$pid]['min_cents']) {
+                    $historyPrices[$pid]['min_cents'] = $pCents;
+                }
+            }
+        }
+
         return view('portal', [
             'page' => 'admin-order',
             'units' => $units,
@@ -83,6 +111,7 @@ class OrderController
             'maxDay' => now()->addDays(60)->toDateString(),
             'sites' => $sites,
             'products' => $products,
+            'historyPrices' => $historyPrices,
             'defaultFulfillment' => (string) SystemSettings::get('default_fulfillment'),
             'token' => (string) Str::uuid(),
         ]);

@@ -26,7 +26,7 @@ class Accounts
 
         return view('portal', compact('period', 'units', 'ledger', 'receipts') + [
             'page' => 'accounts',
-            'statementPaid' => DB::table('receipts')->where('period', $period)->whereNotNull('statement_id')->whereNull('voided_at')->sum('amount_cents'),
+            'statementPaid' => DB::table('receipts')->where('period', $period)->whereNotNull('statement_id')->whereNull('voided_at')->selectRaw('COALESCE(SUM(amount_cents + write_off_cents), 0) as total')->value('total'),
             'token' => (string) Str::uuid(),
         ]);
     }
@@ -37,17 +37,19 @@ class Accounts
             'unit_id' => 'integer|required_without:statement_id|prohibits:statement_id|nullable|exists:units,id',
             'statement_id' => 'nullable|integer|min:1',
             'period' => 'required|date_format:Y-m',
-            'amount' => 'required|numeric|min:0.01|max:999999.99|decimal:0,2',
+            'amount' => 'required|numeric|min:0|max:999999.99|decimal:0,2',
+            'write_off' => 'nullable|numeric|min:0|max:99999.99|decimal:0,2',
             'token' => 'required|uuid',
             'note' => 'nullable|string|max:200',
         ]);
         $cents = Quantity::parse($data['amount']);
-        if ($cents === 0) {
-            throw ValidationException::withMessages(['amount' => '收款金额须大于 0。']);
+        $writeOffCents = isset($data['write_off']) && $data['write_off'] !== '' ? Quantity::parse($data['write_off']) : 0;
+        if ($cents === 0 && $writeOffCents === 0) {
+            throw ValidationException::withMessages(['amount' => '收款金额与抹零金额不能同时为 0。']);
         }
 
         try {
-            DB::transaction(function () use ($request, $data, $cents) {
+            DB::transaction(function () use ($request, $data, $cents, $writeOffCents) {
                 $statement = null;
                 if (!empty($data['statement_id'])) {
                     $statement = DB::table('statements')->lockForUpdate()->find($data['statement_id']);
@@ -61,13 +63,14 @@ class Accounts
                 'statement_id' => $statement?->id,
                 'period' => $data['period'],
                 'amount_cents' => $cents,
+                'write_off_cents' => $writeOffCents,
                 'token' => $data['token'],
                 'note' => $data['note'] ?? '',
                 'user_id' => $request->user()->id,
                 'created_at' => now(),
                 ]);
                 OperationLog::record($request->user()->id, '登记线下收款', '收款 #'.$id, [
-                    '单位' => $data['unit_id'] ?? null, '对账单' => $statement?->id, '账期' => $data['period'], '金额（分）' => $cents, '备注' => $data['note'] ?? '',
+                    '单位' => $data['unit_id'] ?? null, '对账单' => $statement?->id, '账期' => $data['period'], '金额（分）' => $cents, '抹零（分）' => $writeOffCents, '备注' => $data['note'] ?? '',
                 ]);
             }, 3);
         } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
@@ -88,7 +91,9 @@ class Accounts
             if ($receipt->voided_at) return;
             DB::table('receipts')->whereId($id)->update(['voided_at' => now()]);
             OperationLog::record($request->user()->id, '作废线下收款', '收款 #'.$id, [
-                '原金额（分）' => $receipt->amount_cents, '原因' => $data['reason'],
+                '原金额（分）' => $receipt->amount_cents,
+                '原抹零（分）' => (int) ($receipt->write_off_cents ?? 0),
+                '原因' => $data['reason'],
             ]);
         }, 3);
         return back()->with('message', '收款已作废，可重新登记正确金额。');

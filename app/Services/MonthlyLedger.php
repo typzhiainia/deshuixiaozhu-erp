@@ -35,10 +35,10 @@ class MonthlyLedger
         }
         $payments = DB::table('receipts as r')->leftJoin('statements as s','s.id','=','r.statement_id')
             ->where('r.period',$period)->whereNull('r.voided_at')
-            ->select('s.subject','r.unit_id','r.amount_cents')->cursor();
+            ->select('s.subject','r.unit_id','r.amount_cents','r.write_off_cents')->cursor();
         foreach ($payments as $payment) {
             $key = $payment->subject ?? 'unit-'.$payment->unit_id;
-            $rows[$key]['paid'] += (int) $payment->amount_cents;
+            $rows[$key]['paid'] += (int) $payment->amount_cents + (int) ($payment->write_off_cents ?? 0);
         }
         $totals = ['due'=>0,'paid'=>0,'open'=>0,'over'=>0,'pending'=>0];
         foreach ($rows as $row) {

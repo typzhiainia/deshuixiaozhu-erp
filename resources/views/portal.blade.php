@@ -7,12 +7,13 @@ $canSeePrices = $user?->canSeePrices();
 $canReadInvoices = $user?->canReadInvoices();
 $roleLabel = \App\Models\User::STAFF_ROLES[$role] ?? ($admin?'管理员端':'单位采购端');
 $status=['submitted'=>'已下单','delivered'=>'已完成','cancelled'=>'已撤单','dispatching'=>'配送中'];
-$titles=['updates'=>'版本更新','inventory'=>'进销存','management'=>'经营驾驶舱','finance'=>'应付及费用','admin-order'=>'代客下单','dashboard'=>'工作台','login'=>'账号登录','catalog'=>'商品采购','plans'=>'采购计划','deliveries'=>'配送管理','upstream'=>'供应商管理','statistics'=>'采购统计','orders'=>'订单管理','detail'=>'订货详情','summary'=>'采购汇总','manage'=>'基础设置','accounts'=>'对账结算','supplier'=>'合同与追溯','statement'=>'月度对账单','invoices'=>$admin?'发票管理':'我的发票'];
+$titles=['containers'=>'周转筐借还','updates'=>'版本更新','inventory'=>'进销存','management'=>'经营驾驶舱','finance'=>'应付及费用','admin-order'=>'代客下单','dashboard'=>'工作台','login'=>'账号登录','catalog'=>'商品采购','plans'=>'采购计划','deliveries'=>'配送管理','upstream'=>'供应商管理','statistics'=>'采购统计','orders'=>'订单管理','detail'=>'订货详情','summary'=>'采购汇总','manage'=>'基础设置','accounts'=>'对账结算','supplier'=>'合同与追溯','statement'=>'月度对账单','invoices'=>$admin?'发票管理':'我的发票'];
 $navIcons=[
 '版本更新'=>'<path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6M12 16V8m-3 3 3-3 3 3"/>',
 '经营驾驶舱'=>'<path d="M4 18V8"/><path d="M9 18V5"/><path d="M14 18v-7"/><path d="M19 18v-4"/><path d="M2 18h20"/>',
 '应付及费用'=>'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/><path d="M7 15h4"/>',
 '进销存'=>'<path d="M3 9l9-6 9 6v12H3zM7 21V11h10v10M7 15h10"/>',
+'周转筐借还'=>'<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 12h18M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
 '工作台'=>'<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10.5V20h13v-9.5"/><path d="M10 20v-5h4v5"/>',
 '采购汇总'=>'<path d="M4.5 19.5V10"/><path d="M10 19.5V5"/><path d="M15.5 19.5v-6"/><path d="M2.5 19.5h19"/>',
 '配送管理'=>'<path d="M2.5 6.5h11v9h-11z"/><path d="M13.5 10h3.8l3.2 3.2v2.3h-7"/><circle cx="6.8" cy="17.8" r="1.9"/><circle cx="17.2" cy="17.8" r="1.9"/>',
@@ -36,7 +37,7 @@ $chevron='<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="curre
 $navGroups=$admin
     ? [
         ['label'=>'概览','items'=>[['/admin/dashboard','工作台'],['/admin/management','经营驾驶舱']]],
-        ['label'=>'采购与履约','items'=>[['/admin/summary','采购汇总'],['/admin/inventory','进销存'],['/admin/deliveries','配送管理'],['/admin/supplier','合同与追溯']]],
+        ['label'=>'采购与履约','items'=>[['/admin/summary','采购汇总'],['/admin/inventory','进销存'],['/admin/deliveries','配送管理'],['/admin/containers','周转筐借还'],['/admin/supplier','合同与追溯']]],
         ['label'=>'结算中心','items'=>[['/invoices','发票管理'],['/admin/accounts','对账结算'],['/admin/finance','应付及费用']]],
         ['label'=>'资源管理','items'=>[['/admin/upstream-suppliers','供应商管理'],['/admin/manage','基础设置'],['/admin/updates','版本更新']]],
         ['label'=>'数据分析','items'=>[['/admin/statistics','采购统计']]],
@@ -52,8 +53,8 @@ $navGroups=$admin
         ]],
 
     ];
-if ($role === 'driver') $navGroups = [['label'=>'采购与履约','items'=>[['/admin/deliveries','配送管理']]]];
-if ($role === 'finance') $navGroups = [['label'=>'采购与履约','items'=>[['/admin/inventory','进销存']]],['label'=>'结算中心','items'=>[['/admin/accounts','对账结算'],['/admin/finance','应付及费用'],['/invoices','发票管理']]]];
+if ($role === 'driver') $navGroups = [['label'=>'采购与履约','items'=>[['/admin/deliveries','配送管理'],['/admin/containers','周转筐借还']]]];
+if ($role === 'finance') $navGroups = [['label'=>'采购与履约','items'=>[['/admin/inventory','进销存'],['/admin/containers','周转筐借还']]],['label'=>'结算中心','items'=>[['/admin/accounts','对账结算'],['/admin/finance','应付及费用'],['/invoices','发票管理']]]];
 if ($role === 'unit_finance') $navGroups = [['label'=>'单位财务','items'=>[['/invoices','我的发票']]]];
 $isActive=function(string $path,array $options)use($page,$admin){
     if (isset($options['status'])) {
@@ -211,6 +212,8 @@ $buildInfo = $page !== 'login' ? \App\Http\Controllers\UpdateController::current
 @include('statement')
 @elseif($page==='inventory')
 @include('inventory')
+@elseif($page==='containers')
+@include('containers')
 @elseif($page==='management')
 @include('portal-pages.management')
 @elseif($page==='finance')

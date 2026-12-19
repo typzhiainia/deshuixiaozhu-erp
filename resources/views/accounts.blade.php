@@ -113,7 +113,7 @@
                     @else
                         {{ $receipt->unit_name }} <small class="muted">· 直接收款</small>
                     @endif</td>
-                    <td><strong>{{ Billing::show($receipt->amount_cents) }}</strong></td>
+                    <td><strong>{{ Billing::show($receipt->amount_cents) }}</strong>@if(($receipt->write_off_cents ?? 0) > 0)<br><small class="muted">抹零 {{ Billing::show($receipt->write_off_cents) }}</small>@endif</td>
                     <td class="muted">{{ $receipt->note ?: '—' }}</td>
                     <td>@if($receipt->voided_at)
                         <span class="tag cancelled">已作废</span>
@@ -122,7 +122,7 @@
                                 data-drawer-open="drawer-void-receipt"
                                 data-drawer-title="作废收款记录"
                                 data-drawer-action="/admin/receipts/{{ $receipt->id }}/void"
-                                data-drawer-meta="{{ ($receipt->subject ? $receipt->statement_name : $receipt->unit_name) }} · 实收 {{ Billing::show($receipt->amount_cents) }}（{{ $receipt->created_at }}）"
+                                data-drawer-meta="{{ ($receipt->subject ? $receipt->statement_name : $receipt->unit_name) }} · 实收 {{ Billing::show($receipt->amount_cents) }}{{ ($receipt->write_off_cents ?? 0) > 0 ? '（抹零 '.Billing::show($receipt->write_off_cents).'）' : '' }}（{{ $receipt->created_at }}）"
                                 data-drawer-reset>作废</button>
                     @endif</td>
                 </tr>
@@ -154,7 +154,8 @@
                         <option value="{{ $unit->id }}" @selected(old('unit_id') == $unit->id)>{{ $unit->name }}</option>
                     @endforeach
                 </select></label>
-                <label>实收金额（元）<input type="number" name="amount" min="0.01" max="999999.99" step="0.01" value="{{ old('amount') }}" required placeholder="0.00"></label>
+                <label>实收金额（元）<input type="number" name="amount" min="0" max="999999.99" step="0.01" value="{{ old('amount') }}" required placeholder="0.00"></label>
+                <label>抹零金额（元，可选）<input type="number" name="write_off" min="0" max="99999.99" step="0.01" value="{{ old('write_off') }}" placeholder="0.00"></label>
                 <label>备注<input name="note" maxlength="200" value="{{ old('note') }}" placeholder="可选，如对公转账流水号"></label>
             </div>
             <footer class="ui-drawer-foot">

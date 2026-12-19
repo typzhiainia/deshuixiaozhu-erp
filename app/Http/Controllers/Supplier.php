@@ -178,6 +178,43 @@ class Supplier
         return back()->with('message', '合同价已保存。');
     }
 
+    public function quote(Request $request)
+    {
+        $data = $request->validate([
+            'unit_id' => 'required|integer|exists:units,id',
+            'day' => 'nullable|date_format:Y-m-d',
+        ]);
+        $day = $data['day'] ?? today()->toDateString();
+        $unit = DB::table('units')->find($data['unit_id']);
+        abort_unless($unit, 404);
+        $discountBp = (int) ($unit->discount_bp ?? 10000);
+        $contracts = \App\Services\Pricing::contractsForUnit((int) $unit->id, $day);
+        $products = ProductOrder::apply(DB::table('products')->where('active', true))->get()->map(function ($p) use ($contracts, $discountBp) {
+            $contractPrice = $contracts->has($p->id) ? (int) $contracts->get($p->id)->price_cents : null;
+            $basePrice = $p->price_cents === null ? null : (int) $p->price_cents;
+            $effective = \App\Services\Pricing::resolve($basePrice, $contractPrice, $discountBp);
+            $source = $contractPrice !== null ? '合同价' : ($discountBp !== 10000 ? '等级折扣' : '基础价');
+            return (object) [
+                'id' => (int) $p->id,
+                'sku' => $p->sku ?? '',
+                'name' => $p->name,
+                'category' => $p->category,
+                'spec' => $p->spec,
+                'measure' => $p->measure,
+                'tax_rate_bp' => (int) ($p->tax_rate_bp ?? 0),
+                'effective_price_cents' => $effective,
+                'source' => $source,
+            ];
+        })->filter(fn ($p) => $p->effective_price_cents !== null)->values();
+
+        return view('quote-print', [
+            'unit' => $unit,
+            'day' => $day,
+            'discountBp' => $discountBp,
+            'products' => $products,
+        ]);
+    }
+
     public function exportPrices(Request $request)
     {
         $data = $request->validate([

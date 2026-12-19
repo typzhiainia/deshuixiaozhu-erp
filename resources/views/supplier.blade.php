@@ -19,6 +19,9 @@ $supplierTabs = [
         @elseif($activeTab === 'sites' && $units->isNotEmpty())
             <button type="button" class="primary" data-drawer-open="drawer-site" data-drawer-title="新增收货点" data-drawer-reset>+ 新增收货点</button>
         @elseif($activeTab === 'prices')
+            @if($selectedUnit)
+                <a class="button" href="/admin/supplier/prices/quote?unit_id={{ $selectedUnit }}" target="_blank">打印专属报价单</a>
+            @endif
             <a class="button" href="/admin/supplier/prices/export{{ $selectedUnit ? '?unit_id='.$selectedUnit : '' }}">导出合同价</a>
             <button type="button" class="button" data-drawer-open="drawer-import-prices">批量导入</button>
             @if($units->isNotEmpty() && $products->isNotEmpty())

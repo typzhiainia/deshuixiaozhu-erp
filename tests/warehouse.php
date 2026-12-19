@@ -75,7 +75,7 @@ try {
     // =========================================================
     // 1. V1.3.4 对齐验证：运行版本与在线提醒版本分离 + 企业品牌同步 + 更新中心双能力渲染
     // =========================================================
-    checkWh(str_starts_with((string) config('updates.version'), '1.3.5'), 'Expected config version 1.3.5.x, got '.config('updates.version'));
+    checkWh(preg_match('/^\d+\.\d+\.\d+/', (string) config('updates.version')) === 1, 'Expected valid semver config version, got '.config('updates.version'));
 
     $updateCtrl = new UpdateController();
     $updateCtrl->publishNotice($makeReq($admin, 'POST', '/admin/updates/notice', [
