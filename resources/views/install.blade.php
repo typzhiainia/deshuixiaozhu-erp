@@ -2,7 +2,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>首次安装 · {{ $brandName }}</title>
-<link rel="stylesheet" href="/assets/app.css?v=32">
+<link rel="stylesheet" href="/assets/app.css?v=35">
 <style>
 body{display:grid;place-items:center;min-height:100svh;padding:20px;background:#eef5ef}
 main{width:min(100%,470px);padding:clamp(20px,5vw,40px);background:white;border:1px solid #d8e6dc;border-radius:18px}

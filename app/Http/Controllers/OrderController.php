@@ -101,6 +101,8 @@ class OrderController
             }
         }
 
+        $creditWarning = $selectedUnitId ? \App\Services\CreditCheck::forUnit($selectedUnitId) : null;
+
         return view('portal', [
             'page' => 'admin-order',
             'units' => $units,
@@ -112,6 +114,7 @@ class OrderController
             'sites' => $sites,
             'products' => $products,
             'historyPrices' => $historyPrices,
+            'creditWarning' => $creditWarning,
             'defaultFulfillment' => (string) SystemSettings::get('default_fulfillment'),
             'token' => (string) Str::uuid(),
         ]);

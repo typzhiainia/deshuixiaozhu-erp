@@ -1,6 +1,20 @@
 document.querySelectorAll('[data-print]').forEach(button =>
     button.addEventListener('click', () => window.print()));
 
+/* 深浅色模式切换（本地持久化） */
+document.addEventListener('click', event => {
+    const toggle = event.target.closest('[data-dark-toggle]');
+    if (!toggle) return;
+    const isDark = document.documentElement.dataset.colorScheme === 'dark';
+    const next = isDark ? 'light' : 'dark';
+    if (next === 'dark') {
+        document.documentElement.dataset.colorScheme = 'dark';
+    } else {
+        delete document.documentElement.dataset.colorScheme;
+    }
+    try { localStorage.setItem('erp_color_scheme', next); } catch {}
+});
+
 /* 侧边栏分组折叠 */
 for (const toggle of document.querySelectorAll('[data-nav-toggle]')) {
     toggle.addEventListener('click', () => {
@@ -860,10 +874,31 @@ for (const link of document.querySelectorAll('[data-open-details]')) {
 
 const trendPicker = document.querySelector('[data-trend-picker]');
 if (trendPicker) {
+    const chartWrap = document.querySelector('.trend-bars');
     const points = [...document.querySelectorAll('.trend-bars [data-day]')];
     const readout = document.querySelector('[data-trend-readout]');
     const detail = document.querySelector('[data-trend-detail]');
-    function showPoint(index) {
+    let tooltip = null;
+    if (chartWrap) {
+        tooltip = document.createElement('div');
+        tooltip.className = 'trend-tooltip';
+        tooltip.setAttribute('aria-hidden', 'true');
+        chartWrap.append(tooltip);
+    }
+    function positionTooltip(point, visible) {
+        if (!tooltip || !chartWrap || !point) return;
+        const wrapRect = chartWrap.getBoundingClientRect();
+        const barRect = point.getBoundingClientRect();
+        const center = barRect.left - wrapRect.left + barRect.width / 2;
+        const clamped = Math.max(66, Math.min(Math.max(66, wrapRect.width - 66), center));
+        tooltip.style.left = clamped + 'px';
+        tooltip.innerHTML =
+            '<strong>' + (point.dataset.day || '') + '</strong>' +
+            '<div class="tt-row"><i class="tt-dot ordered"></i>订购 ' + (point.dataset.ordered || '¥0.00') + '</div>' +
+            '<div class="tt-row"><i class="tt-dot delivered"></i>实送 ' + (point.dataset.delivered || '¥0.00') + '</div>';
+        tooltip.classList.toggle('is-visible', visible);
+    }
+    function showPoint(index, withTooltip = false) {
         const point = points[index];
         if (!point) return;
         trendPicker.value = index;
@@ -871,13 +906,108 @@ if (trendPicker) {
         readout.textContent = point.dataset.day + ' · 订购 ' + point.dataset.ordered + ' · 实送 ' + point.dataset.delivered;
         detail.href = '/admin/summary?day=' + point.dataset.day;
         for (const bar of points) bar.classList.toggle('selected-day', bar === point);
+        positionTooltip(point, withTooltip);
     }
-    trendPicker.addEventListener('input', () => showPoint(Number(trendPicker.value)));
+    trendPicker.addEventListener('input', () => showPoint(Number(trendPicker.value), true));
+    if (chartWrap) {
+        chartWrap.addEventListener('pointerleave', () => tooltip?.classList.remove('is-visible'));
+    }
     points.forEach((point, index) => {
-        point.addEventListener('pointerenter', () => showPoint(index));
-        point.addEventListener('click', () => showPoint(index));
+        point.addEventListener('pointerenter', () => showPoint(index, true));
+        point.addEventListener('click', () => showPoint(index, true));
     });
-    showPoint(Number(trendPicker.value));
+    showPoint(Number(trendPicker.value), false);
+}
+
+/* 代客下单：实时汇总已选款数与预计含税金额 + Enter 跳下一行 */
+const adminOrderForm = document.querySelector('[data-admin-order-form]');
+if (adminOrderForm) {
+    const qtyInputs = [...adminOrderForm.querySelectorAll('[data-order-qty]')];
+    const countEl = adminOrderForm.querySelector('[data-order-count]');
+    const totalEl = adminOrderForm.querySelector('[data-order-total]');
+    function recalcAdminOrder() {
+        let count = 0;
+        let totalCents = 0;
+        for (const input of qtyInputs) {
+            const qty = Number(input.value || 0);
+            if (!Number.isFinite(qty) || qty <= 0) continue;
+            count++;
+            const priceCents = Number(input.dataset.priceCents || 0);
+            totalCents += Math.round(priceCents * qty);
+        }
+        if (countEl) countEl.textContent = String(count);
+        if (totalEl) totalEl.textContent = '¥' + (totalCents / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    qtyInputs.forEach((input, idx) => {
+        input.addEventListener('input', recalcAdminOrder);
+        input.addEventListener('keydown', e => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const next = qtyInputs[idx + 1];
+                if (next) {
+                    next.focus();
+                    next.select();
+                }
+            }
+        });
+    });
+    recalcAdminOrder();
+}
+
+/* 库存批量盘点：实时差额高亮 + Enter 跳下一行 */
+const stocktakeForm = document.querySelector('[data-stocktake-form]');
+if (stocktakeForm) {
+    const inputs = [...stocktakeForm.querySelectorAll('[data-stocktake-input]')];
+    const summaryEl = stocktakeForm.querySelector('[data-stocktake-summary]');
+    function recalcStocktake() {
+        let filled = 0, gain = 0, shortCount = 0;
+        for (const input of inputs) {
+            const badge = input.parentElement.querySelector('[data-stocktake-diff]');
+            const raw = input.value.trim();
+            if (raw === '') {
+                if (badge) { badge.hidden = true; badge.textContent = ''; badge.className = 'stocktake-diff'; }
+                continue;
+            }
+            const counted = Math.round(Number(raw) * 100);
+            const book = Number(input.dataset.book || 0);
+            if (!Number.isFinite(counted) || counted < 0) continue;
+            filled++;
+            const diff = counted - book;
+            if (!badge) continue;
+            badge.hidden = false;
+            if (diff > 0) {
+                gain++;
+                badge.className = 'stocktake-diff is-gain';
+                badge.textContent = '盘盈 +' + (diff / 100).toFixed(2).replace(/\.?0+$/, '');
+            } else if (diff < 0) {
+                shortCount++;
+                badge.className = 'stocktake-diff is-short';
+                badge.textContent = '盘亏 ' + (diff / 100).toFixed(2).replace(/\.?0+$/, '');
+            } else {
+                badge.className = 'stocktake-diff is-even';
+                badge.textContent = '账实一致';
+            }
+        }
+        if (summaryEl) {
+            summaryEl.textContent = filled > 0
+                ? `已填 ${filled} 项：盘盈 ${gain} · 盘亏 ${shortCount}`
+                : '留空表示不调整';
+        }
+    }
+    inputs.forEach((input, idx) => {
+        input.addEventListener('input', recalcStocktake);
+        input.addEventListener('keydown', e => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const next = inputs[idx + 1];
+                if (next) {
+                    next.focus();
+                    next.select();
+                }
+            }
+        });
+    });
+    recalcStocktake();
 }
 
 const adminModule = document.querySelector('.admin-module');

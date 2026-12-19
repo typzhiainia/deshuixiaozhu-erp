@@ -8,7 +8,7 @@ $grouped = $products->groupBy('category');
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>专属报价单 · {{ $unit->name }} · {{ $day }}</title>
-<script src="/assets/app.js?v=21" defer></script>
+<script src="/assets/app.js?v=23" defer></script>
 <style>
 body{font:15px/1.55 system-ui,-apple-system,sans-serif;margin:24px auto;max-width:980px;padding:0 16px;color:#16241c}
 .print-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;background:#f3f8f5;border:1px solid #cce0d3;border-radius:10px;margin-bottom:20px}

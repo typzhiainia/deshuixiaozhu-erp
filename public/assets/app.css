@@ -2535,3 +2535,198 @@ input:hover, select:hover, textarea:hover { border-color: #b7c6be; }
 :root[data-theme="amber"] .statistics-bar meter::-webkit-meter-optimum-value { background: linear-gradient(90deg, #f59e0b, #b45309); }
 :root[data-theme="amber"] .statistics-bar meter::-moz-meter-bar { background: linear-gradient(90deg, #f59e0b, #b45309); }
 
+/* 表格与移动端体验优化：小屏固定首列、紧凑排版 */
+@media (max-width: 900px) {
+    .table-wrap { position: relative; -webkit-overflow-scrolling: touch; }
+    .table-wrap table th:first-child,
+    .table-wrap table td:first-child {
+        position: sticky;
+        left: 0;
+        z-index: 2;
+        background: #fff;
+        box-shadow: 1px 0 0 rgba(22, 36, 28, .08);
+    }
+    .table-wrap table thead th:first-child {
+        z-index: 3;
+        background: #f5f9f6;
+    }
+    .table-wrap table tbody tr:hover td:first-child {
+        background: #f8fbf9;
+    }
+}
+@media (max-width: 720px) {
+    .table-wrap table th,
+    .table-wrap table td {
+        padding: 9px 10px;
+        font-size: 13px;
+    }
+}
+
+/* 趋势图悬停浮层 Tooltip 与高亮 */
+.trend-bars { position: relative; }
+.trend-bars [data-day] {
+    position: relative;
+    border-radius: 3px 3px 0 0;
+    transition: background .15s ease;
+    cursor: pointer;
+}
+.trend-bars [data-day]:hover,
+.trend-bars [data-day].selected-day {
+    background: rgba(12, 138, 68, .10);
+}
+.trend-tooltip {
+    position: absolute;
+    z-index: 15;
+    top: 8px;
+    transform: translateX(-50%);
+    pointer-events: none;
+    background: #14231b;
+    color: #fff;
+    padding: 8px 11px;
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 1.45;
+    white-space: nowrap;
+    box-shadow: 0 8px 24px rgba(15, 31, 22, .22);
+    opacity: 0;
+    transition: opacity .14s ease, left .12s ease;
+}
+.trend-tooltip.is-visible { opacity: 1; }
+.trend-tooltip strong { display: block; font-size: 12px; margin-bottom: 2px; color: #bbf7d0; }
+.trend-tooltip .tt-row { display: flex; align-items: center; gap: 6px; }
+.trend-tooltip .tt-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.trend-tooltip .tt-dot.ordered { background: #22c55e; }
+.trend-tooltip .tt-dot.delivered { background: #f59e0b; }
+
+/* 表单即时反馈：代客下单合计条 & 批量盘点差额提示 */
+.live-order-bar {
+    position: sticky;
+    bottom: 12px;
+    z-index: 12;
+    margin-top: 16px;
+    padding: 12px 16px;
+    background: #fff;
+    border: 1px solid #d5e2da;
+    border-radius: 12px;
+    box-shadow: 0 8px 26px rgba(15, 31, 22, .10);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.live-order-metrics { display: flex; align-items: baseline; gap: 14px; font-size: 14px; color: #3f5247; }
+.live-order-metrics strong { font-size: 18px; color: var(--brand); }
+.stocktake-live-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: #3f5247;
+    margin-right: auto;
+}
+.stocktake-diff {
+    display: inline-block;
+    margin-top: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+}
+.stocktake-diff.is-gain { background: #e8f5ed; color: #0b6e35; }
+.stocktake-diff.is-short { background: #fef2f2; color: #b91c1c; }
+.stocktake-diff.is-even { background: #f1f5f9; color: #64748b; }
+
+/* 顶栏深浅色切换按钮与暗黑模式样式 */
+.dark-mode-toggle .icon-sun { display: none; }
+:root[data-color-scheme="dark"] .dark-mode-toggle .icon-moon { display: none; }
+:root[data-color-scheme="dark"] .dark-mode-toggle .icon-sun { display: block; }
+
+:root[data-color-scheme="dark"] {
+    color-scheme: dark;
+}
+:root[data-color-scheme="dark"] body {
+    background: #0f1714;
+    color: #e5ece8;
+}
+:root[data-color-scheme="dark"] .workspace-header,
+:root[data-color-scheme="dark"] .panel,
+:root[data-color-scheme="dark"] .saas-kpi-card:not(.is-accent),
+:root[data-color-scheme="dark"] .db-kpi,
+:root[data-color-scheme="dark"] .db-tasks,
+:root[data-color-scheme="dark"] .dashboard > section,
+:root[data-color-scheme="dark"] .ui-drawer-panel,
+:root[data-color-scheme="dark"] .ui-confirm-card,
+:root[data-color-scheme="dark"] .pop-body,
+:root[data-color-scheme="dark"] .live-order-bar,
+:root[data-color-scheme="dark"] .entity-chip,
+:root[data-color-scheme="dark"] .filter,
+:root[data-color-scheme="dark"] .toolbar-inline {
+    background: #17211d;
+    border-color: #26352f;
+    color: #e5ece8;
+}
+:root[data-color-scheme="dark"] .workspace-title .title-main,
+:root[data-color-scheme="dark"] h1,
+:root[data-color-scheme="dark"] h2,
+:root[data-color-scheme="dark"] h3,
+:root[data-color-scheme="dark"] strong {
+    color: #f1f6f3;
+}
+:root[data-color-scheme="dark"] .muted,
+:root[data-color-scheme="dark"] .panel-sub,
+:root[data-color-scheme="dark"] .workspace-title .title-sub,
+:root[data-color-scheme="dark"] .saas-kpi-card span,
+:root[data-color-scheme="dark"] .saas-kpi-card small,
+:root[data-color-scheme="dark"] .live-order-metrics {
+    color: #9cb0a5;
+}
+:root[data-color-scheme="dark"] .table-wrap table th {
+    background: #1d2a24;
+    color: #c5d6cc;
+    border-color: #2a3b34;
+}
+:root[data-color-scheme="dark"] .table-wrap table td {
+    border-color: #24332d;
+    color: #dfe9e3;
+}
+:root[data-color-scheme="dark"] .table-wrap table tbody tr:hover td {
+    background: #1c2823;
+}
+@media (max-width: 900px) {
+    :root[data-color-scheme="dark"] .table-wrap table td:first-child { background: #17211d; }
+    :root[data-color-scheme="dark"] .table-wrap table thead th:first-child { background: #1d2a24; }
+    :root[data-color-scheme="dark"] .table-wrap table tbody tr:hover td:first-child { background: #1c2823; }
+}
+:root[data-color-scheme="dark"] input,
+:root[data-color-scheme="dark"] select,
+:root[data-color-scheme="dark"] textarea {
+    background: #111916;
+    border-color: #2e4038;
+    color: #e5ece8;
+}
+:root[data-color-scheme="dark"] .button,
+:root[data-color-scheme="dark"] .row-action-btn,
+:root[data-color-scheme="dark"] .icon-button,
+:root[data-color-scheme="dark"] .user-trigger {
+    background: #1c2722;
+    border-color: #2e4038;
+    color: #e5ece8;
+}
+:root[data-color-scheme="dark"] .workspace-search {
+    background: #111916;
+    border-color: #2e4038;
+}
+:root[data-color-scheme="dark"] .db-banner.banner-plain,
+:root[data-color-scheme="dark"] .catalog-banner.banner-plain {
+    background: linear-gradient(125deg, #16241e 0%, #1c2e26 100%);
+    border-color: #2a3d34;
+}
+:root[data-color-scheme="dark"] .ui-drawer-head,
+:root[data-color-scheme="dark"] .ui-drawer-foot {
+    border-color: #26352f;
+    background: #141d19;
+}
+
+
+

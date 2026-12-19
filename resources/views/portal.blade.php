@@ -72,7 +72,7 @@ $brandTheme = $workspace['brand']['theme'] ?? 'emerald';
 $buildInfo = $page !== 'login' ? \App\Http\Controllers\UpdateController::currentBuildInfo() : ['version' => '', 'build' => ''];
 @endphp
 <!doctype html>
-<html lang="zh-CN" data-theme="{{ $brandTheme }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ $titles[$page] }} · {{ $brandName }}</title><link rel="icon" href="{{ $brandLogo ?: '/assets/favicon.svg' }}"@if(!$brandLogo) type="image/svg+xml"@endif><link rel="stylesheet" href="/assets/app.css?v=33"><script src="/assets/app.js?v=21" defer></script></head>
+<html lang="zh-CN" data-theme="{{ $brandTheme }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ $titles[$page] }} · {{ $brandName }}</title><link rel="icon" href="{{ $brandLogo ?: '/assets/favicon.svg' }}"@if(!$brandLogo) type="image/svg+xml"@endif><link rel="stylesheet" href="/assets/app.css?v=35"><script src="/assets/app.js?v=23" defer></script><script>(function(){try{if(localStorage.getItem('erp_color_scheme')==='dark')document.documentElement.dataset.colorScheme='dark';}catch(e){}})();</script></head>
 <body class="{{ $page==='login'?'login-page':($admin?'admin-page':'buyer-page') }}{{ $page==='catalog'?' catalog-page':'' }}"@if($page!=='login') data-app-version="{{ $buildInfo['version'] }}" data-app-build="{{ $buildInfo['build'] }}"@endif>
 @if($page==='login')
 @include('portal-pages.login')
@@ -139,6 +139,10 @@ $buildInfo = $page !== 'login' ? \App\Http\Controllers\UpdateController::current
 </form>
 @endif
 <div class="header-tools">
+<button type="button" class="icon-button dark-mode-toggle" data-dark-toggle aria-label="切换深浅色模式" title="切换深浅色模式">
+<svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+<svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg>
+</button>
 <details class="tool-pop" data-tool="notice">
 <summary class="icon-button" aria-label="通知"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8.5a6 6 0 1 0-12 0c0 5-2 6.5-2 6.5h16s-2-1.5-2-6.5"/><path d="M13.7 19a2 2 0 0 1-3.4 0"/></svg>@if($workspace['pending'])<span class="dot" aria-hidden="true"></span>@endif</summary>
 <div class="pop-body">

@@ -148,6 +148,29 @@ use App\Services\SystemSettings;
 @endif
 <div class="print-only signature">收货人签字 __________________　经办/配送签字 __________________</div>
 </section>
+@if($canFulfill || !empty($order->pod_photo))
+<section class="panel no-print">
+    <h2>送货签收凭证</h2>
+    @if(!empty($order->pod_photo))
+        <p style="margin:6px 0 12px">
+            <a href="/orders/{{ $order->id }}/pod" target="_blank">
+                <img src="/orders/{{ $order->id }}/pod" alt="送货签收照片" style="max-width:280px;max-height:220px;border-radius:8px;border:1px solid #d5e2da;object-fit:cover">
+            </a>
+            <br><small class="muted">上传时间：{{ $order->pod_uploaded_at ? substr((string) $order->pod_uploaded_at, 0, 16) : '已留存' }}（点击查看大图）</small>
+        </p>
+    @else
+        <p class="muted" style="margin:4px 0 10px">尚未上传送货单签收照片或现场交付回执。</p>
+    @endif
+    @if($canFulfill && $order->status !== 'cancelled')
+        <form method="post" action="/admin/orders/{{ $order->id }}/pod" enctype="multipart/form-data" class="filter">@csrf
+            <label>{{ !empty($order->pod_photo) ? '重新上传签收照片' : '拍照或选择签收照片' }}
+                <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment" required>
+            </label>
+            <button class="primary">上传签收凭证</button>
+        </form>
+    @endif
+</section>
+@endif
 @if($admin)
     @if($canFulfill) @include('order-batches') @endif
     @if($canSeePrices && !$order->statement_id && $order->status!=='cancelled' && $lines->where('requested','>',0)->whereNull('price_cents')->isNotEmpty())

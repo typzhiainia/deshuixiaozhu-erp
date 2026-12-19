@@ -38,6 +38,7 @@ Route::middleware(['auth','role:buyer'])->group(function () {
 });
 Route::middleware(['auth','role:admin,buyer,driver,finance'])->group(function () {
     Route::get('/orders/{id}',[OrderController::class,'detail'])->whereNumber('id');
+    Route::get('/orders/{id}/pod',[FulfillmentController::class,'showPod'])->whereNumber('id');
     Route::get('/product-images/{file}',[CatalogController::class,'productImage'])
         ->where('file','[a-f0-9-]{36}\.(?:jpg|jpeg|png|webp)');
 });
@@ -70,9 +71,12 @@ Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
     Route::post('/supplier/prices/import',[Supplier::class,'importPrices']);
     Route::get('/summary',[ProcurementReportController::class,'summary']);
     Route::get('/summary/picklist',[ProcurementReportController::class,'picklist']);
+    Route::post('/summary/restock-inbound',[ProcurementReportController::class,'restockInbound']);
     Route::get('/export',[ProcurementReportController::class,'export']);
     Route::get('/manage',[SetupController::class,'manage']);
     Route::post('/settings',[SetupController::class,'saveSettings']);
+    Route::post('/settings/webhook-test',[SetupController::class,'testWebhook'])->middleware('throttle:6,1');
+    Route::post('/settings/webhook-alerts',[SetupController::class,'pushAlerts'])->middleware('throttle:6,1');
     Route::post('/settings/branding',[SetupController::class,'saveBranding']);
     Route::post('/settings/preset',[SetupController::class,'applyPreset']);
     Route::post('/units',[SetupController::class,'unit']);
@@ -100,6 +104,7 @@ Route::middleware(['auth','role:admin,driver'])->prefix('admin')->group(function
     Route::post('/orders/{id}/batches',[Supplier::class,'batch'])->whereNumber('id');
     Route::post('/orders/{id}/batches/{batch}/remove',[Supplier::class,'removeBatch'])->whereNumber(['id','batch']);
     Route::post('/orders/{id}/deliver',[FulfillmentController::class,'deliver'])->whereNumber('id');
+    Route::post('/orders/{id}/pod',[FulfillmentController::class,'uploadPod'])->whereNumber('id');
 });
 Route::middleware(['auth','role:admin,finance'])->prefix('admin')->group(function () {
     Route::get('/inventory',[\App\Http\Controllers\InventoryController::class,'index']);

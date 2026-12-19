@@ -199,7 +199,7 @@ $trackedProducts = $products->filter(fn ($p) => $allStock->has($p->id));
             <h3 id="drawer-stocktake-title">库存批量盘点平账</h3>
             <button type="button" class="ui-drawer-close" data-drawer-close aria-label="关闭">×</button>
         </header>
-        <form class="ui-drawer-body" method="post" action="/admin/inventory/stocktake">@csrf
+        <form class="ui-drawer-body" method="post" action="/admin/inventory/stocktake" data-stocktake-form>@csrf
             <input type="hidden" name="token" value="{{ Illuminate\Support\Str::uuid() }}">
             <input type="hidden" name="filter_month" value="{{ $month }}">
             <div class="ui-drawer-fields">
@@ -216,7 +216,8 @@ $trackedProducts = $products->filter(fn ($p) => $allStock->has($p->id));
                             <td><strong>{{ $tp->name }}</strong><br><small class="muted">{{ $tp->spec }} / {{ $tp->measure }}</small></td>
                             <td>{{ Quantity::show($tRow->balance) }} {{ $tp->measure }}</td>
                             <td>
-                                <input class="small-input" type="number" name="counts[{{ $tp->id }}]" min="0" max="999999.99" step="0.01" inputmode="decimal" placeholder="{{ Quantity::show($tRow->balance) }}" value="{{ old('counts.'.$tp->id) }}" aria-label="{{ $tp->name }}实盘数量">
+                                <input class="small-input" type="number" name="counts[{{ $tp->id }}]" min="0" max="999999.99" step="0.01" inputmode="decimal" placeholder="{{ Quantity::show($tRow->balance) }}" value="{{ old('counts.'.$tp->id) }}" aria-label="{{ $tp->name }}实盘数量" data-stocktake-input data-book="{{ $tRow->balance }}">
+                                <div class="stocktake-diff" data-stocktake-diff hidden></div>
                             </td>
                         </tr>
                     @endforeach
@@ -224,6 +225,7 @@ $trackedProducts = $products->filter(fn ($p) => $allStock->has($p->id));
                 </table></div>
             </div>
             <footer class="ui-drawer-foot">
+                <span class="stocktake-live-summary" data-stocktake-summary>留空表示不调整</span>
                 <button type="button" class="button" data-drawer-close>取消</button>
                 <button class="primary">提交盘点并自动平账</button>
             </footer>

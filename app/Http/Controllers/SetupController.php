@@ -98,6 +98,8 @@ class SetupController
             'default_fulfillment' => ['required', Rule::in(array_keys(SystemSettings::FULFILLMENT_METHODS))],
             'default_tax_rate' => 'required|numeric|min:0|max:100|decimal:0,2',
             'require_stock_for_delivery' => 'sometimes|boolean',
+            'webhook_enabled' => 'sometimes|boolean',
+            'webhook_url' => 'nullable|url:http,https|max:300',
         ]);
 
         $categories = SystemSettings::parseLineOrCommaList($data['categories'], 30, 40);
@@ -119,6 +121,8 @@ class SetupController
             'default_fulfillment' => $data['default_fulfillment'],
             'default_tax_rate_bp' => $taxBp,
             'require_stock_for_delivery' => $request->boolean('require_stock_for_delivery'),
+            'webhook_enabled' => $request->boolean('webhook_enabled'),
+            'webhook_url' => trim((string) ($data['webhook_url'] ?? '')),
         ];
 
         DB::transaction(function () use ($payload, $request) {
@@ -127,6 +131,54 @@ class SetupController
         }, 3);
 
         return redirect('/admin/manage#settings')->with('message', '系统与行业配置已保存。');
+    }
+
+    public function testWebhook(Request $request)
+    {
+        $brand = (string) (SystemSettings::get('company_name') ?: config('app.name'));
+        $res = \App\Services\WebhookNotifier::send("【{$brand}】Webhook 连通性测试成功（".now()->format('Y-m-d H:i').'）');
+        if (!$res['ok']) {
+            return redirect('/admin/manage#settings')->withErrors(['webhook' => $res['error'] ?? '测试消息发送失败。']);
+        }
+        return redirect('/admin/manage#settings')->with('message', '测试消息已发送至群机器人，请查收。');
+    }
+
+    public function pushAlerts(Request $request)
+    {
+        if (!SystemSettings::get('webhook_enabled')) {
+            return redirect('/admin/manage#settings')->withErrors(['webhook' => '请先开启「Webhook 消息推送」并保存后再推送预警播报。']);
+        }
+        $brand = (string) (SystemSettings::get('company_name') ?: config('app.name'));
+        $today = today()->toDateString();
+        $pendingOrders = DB::table('orders')->where('status', 'submitted')->count();
+        $latestIds = DB::table('stock_movements')->selectRaw('MAX(id)')->groupBy('product_id');
+        $balances = DB::table('stock_movements')->whereIn('id', $latestIds)->pluck('balance', 'product_id');
+        $lowStock = 0;
+        foreach (DB::table('products')->where('active', true)->where('safety_stock', '>', 0)->get(['id', 'safety_stock']) as $sp) {
+            if ((int) ($balances[$sp->id] ?? 0) < (int) $sp->safety_stock) {
+                $lowStock++;
+            }
+        }
+        $expiring = DB::table('delivery_batches as b')
+            ->join('order_lines as l', 'l.id', '=', 'b.order_line_id')
+            ->join('orders as o', 'o.id', '=', 'l.order_id')
+            ->where('o.status', '!=', 'cancelled')
+            ->where('o.delivery_date', '>=', today()->subDays(90)->toDateString())
+            ->whereNotNull('b.expires_on')
+            ->where('b.expires_on', '<=', today()->addDays(30)->toDateString())
+            ->count();
+        $text = implode("\n", [
+            "【{$brand} · 经营预警播报 {$today}】",
+            "待交付订单：{$pendingOrders} 单",
+            "低于安全库存商品：{$lowStock} 种",
+            "30天内临期/已过期批次：{$expiring} 条",
+        ]);
+        $res = \App\Services\WebhookNotifier::send($text);
+        if (!$res['ok']) {
+            return redirect('/admin/manage#settings')->withErrors(['webhook' => $res['error'] ?? '预警推送失败。']);
+        }
+        OperationLog::record($request->user()->id, '推送预警消息', 'Webhook 群机器人', ['待交付' => $pendingOrders, '低库存' => $lowStock, '临期批次' => $expiring]);
+        return redirect('/admin/manage#settings')->with('message', '经营预警摘要已推送至群机器人。');
     }
 
     public function saveBranding(Request $request)
@@ -580,6 +632,8 @@ class SetupController
             'phone' => 'required|string|max:40',
             'address' => 'required|string|max:220',
             'discount' => 'nullable|numeric|min:1|max:200|decimal:0,2',
+            'credit_limit' => 'nullable|numeric|min:0|max:9999999.99|decimal:0,2',
+            'credit_days' => 'nullable|integer|min:0|max:365',
             'username' => ['required', 'alpha_dash:ascii', 'max:60', Rule::unique('users')->ignore($buyer?->id)],
             'account_password' => [$buyer ? 'nullable' : 'required', 'string', 'min:10', function ($attribute, $value, $fail) {
                 if (strlen($value) > 72) $fail('密码最多 72 字节。');
@@ -589,11 +643,15 @@ class SetupController
         $discountBp = isset($data['discount']) && $data['discount'] !== ''
             ? Quantity::parse($data['discount'])
             : 10000;
+        $creditLimitCents = isset($data['credit_limit']) && $data['credit_limit'] !== ''
+            ? Quantity::parse($data['credit_limit'])
+            : 0;
+        $creditDays = (int) ($data['credit_days'] ?? 0);
 
-        DB::transaction(function () use ($request, $data, $discountBp, $buyer, $id) {
+        DB::transaction(function () use ($request, $data, $discountBp, $creditLimitCents, $creditDays, $buyer, $id) {
             $existingUnit = $id ? DB::table('units')->lockForUpdate()->find($id) : null;
             $values = collect($data)->only(['name', 'contact', 'phone', 'address'])->all()
-                + ['discount_bp' => $discountBp, 'updated_at' => now()];
+                + ['discount_bp' => $discountBp, 'credit_limit_cents' => $creditLimitCents, 'credit_days' => $creditDays, 'updated_at' => now()];
             if ($id) DB::table('units')->whereId($id)->update($values);
             $unit = $id ?: DB::table('units')->insertGetId($values + ['created_at' => now()]);
             $account = ['username' => $data['username'], 'name' => $data['name'], 'role' => 'buyer', 'active' => $data['active'], 'unit_id' => $unit];

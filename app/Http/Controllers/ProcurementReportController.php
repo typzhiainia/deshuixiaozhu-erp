@@ -18,8 +18,54 @@ class ProcurementReportController
         $amount = $lines->sum(fn ($line) => Billing::line($line->price_cents, $line->requested) ?? 0);
         $unpriced = $lines->whereNull('price_cents')->count();
         $gapCount = $replenish->where('gap', '>', 0)->count();
+        $suppliers = DB::table('upstream_suppliers')->where('active', true)->orderBy('name')->get(['id', 'name']);
 
-        return view('portal', compact('day', 'orders', 'summary', 'amount', 'unpriced', 'replenish', 'gapCount') + ['page' => 'summary']);
+        return view('portal', compact('day', 'orders', 'summary', 'amount', 'unpriced', 'replenish', 'gapCount', 'suppliers') + ['page' => 'summary']);
+    }
+
+    public function restockInbound(Request $request)
+    {
+        $data = $request->validate([
+            'token' => 'required|uuid',
+            'day' => 'required|date_format:Y-m-d',
+            'items' => 'required|array|min:1|max:200',
+            'items.*.product_id' => 'required|integer|exists:products,id',
+            'items.*.supplier_id' => 'required|integer|exists:upstream_suppliers,id',
+            'items.*.quantity' => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
+            'items.*.unit_cost' => ['required', 'numeric', 'min:0', 'max:999999.99'],
+        ]);
+
+        $created = DB::transaction(function () use ($request, $data) {
+            $count = 0;
+            $productIds = array_map(fn ($i) => (int) $i['product_id'], $data['items']);
+            $activeMap = DB::table('products')->whereIn('id', $productIds)->pluck('active', 'id');
+
+            foreach ($data['items'] as $item) {
+                $pid = (int) $item['product_id'];
+                if (empty($activeMap[$pid])) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'items' => "商品 #{$pid} 已下架，无法通过补货缺口直接采购入库，请先移除该行或恢复上架。",
+                    ]);
+                }
+                $itemToken = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(md5($data['token'].':'.$pid), 4));
+                if (DB::table('stock_movements')->where('token', $itemToken)->exists()) {
+                    continue;
+                }
+                \App\Services\Inventory::record([
+                    'token' => $itemToken,
+                    'kind' => 'purchase',
+                    'product_id' => $pid,
+                    'supplier_id' => (int) $item['supplier_id'],
+                    'quantity' => (string) $item['quantity'],
+                    'unit_cost' => (string) $item['unit_cost'],
+                    'note' => '补货缺口一键入库（'.$data['day'].'）',
+                ], $request->user()->id);
+                $count++;
+            }
+            return $count;
+        }, 3);
+
+        return redirect('/admin/inventory')->with('message', "已从补货缺口一键生成 {$created} 条采购入库流水。");
     }
 
     public function picklist(Request $request)

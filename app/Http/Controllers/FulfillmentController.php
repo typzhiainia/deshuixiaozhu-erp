@@ -225,6 +225,61 @@ class FulfillmentController
         return redirect('/orders/'.$id)->with('message', $message);
     }
 
+    public function uploadPod(Request $request, int $id)
+    {
+        $request->validate([
+            'photo' => 'required|image|mimes:jpg,jpeg,png,webp|max:4096',
+        ]);
+        $disk = \Illuminate\Support\Facades\Storage::disk('local');
+        $file = $request->file('photo');
+        $newPath = $file->storeAs('pod-photos', \Illuminate\Support\Str::uuid().'.'.$file->extension(), 'local');
+        if (!$newPath) {
+            throw ValidationException::withMessages(['photo' => '签收照片保存失败，请重试。']);
+        }
+        $previous = null;
+        try {
+            DB::transaction(function () use ($request, $id, $newPath, &$previous) {
+                $order = OrderRecords::findFor($request->user(), $id, true);
+                if ($order->status === 'cancelled') {
+                    throw ValidationException::withMessages(['photo' => '已撤销订单不可上传签收照片。']);
+                }
+                $previous = $order->pod_photo ?? null;
+                DB::table('orders')->whereId($id)->update([
+                    'pod_photo' => $newPath,
+                    'pod_uploaded_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                OperationLog::record($request->user()->id, '上传送货签收照片', $order->number, [
+                    '替换原照片' => $previous !== null,
+                ]);
+            }, 3);
+        } catch (\Throwable $e) {
+            $disk->delete($newPath);
+            throw $e;
+        }
+        if ($previous && str_starts_with($previous, 'pod-photos/')) {
+            $disk->delete($previous);
+        }
+
+        return back()->with('message', '送货签收照片已上传留存。');
+    }
+
+    public function showPod(Request $request, int $id)
+    {
+        $order = OrderRecords::findFor($request->user(), $id, false);
+        abort_unless(!empty($order->pod_photo) && str_starts_with($order->pod_photo, 'pod-photos/'), 404);
+        $disk = \Illuminate\Support\Facades\Storage::disk('local');
+        abort_unless($disk->exists($order->pod_photo), 404);
+        $ext = strtolower(pathinfo($order->pod_photo, PATHINFO_EXTENSION));
+        $types = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
+
+        return $disk->response($order->pod_photo, null, [
+            'Content-Type' => $types[$ext] ?? 'application/octet-stream',
+            'Cache-Control' => 'private, max-age=3600',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
     public function priceLegacyLine(Request $request, int $id, int $line)
     {
         $data = $request->validate(['price' => 'required', 'reason' => 'required|string|max:200']);

@@ -145,6 +145,8 @@ class SystemSettings
             'require_stock_for_delivery' => isset($stored['require_stock_for_delivery'])
                 ? $stored['require_stock_for_delivery'] === '1'
                 : $base['require_stock_for_delivery'],
+            'webhook_enabled' => isset($stored['webhook_enabled']) ? $stored['webhook_enabled'] === '1' : false,
+            'webhook_url' => self::str($stored, 'webhook_url', ''),
         ];
 
         return self::$cache = $merged;
@@ -196,6 +198,8 @@ class SystemSettings
             'default_fulfillment' => $preset['default_fulfillment'],
             'default_tax_rate_bp' => $preset['default_tax_rate_bp'],
             'require_stock_for_delivery' => (bool) ($preset['require_stock_for_delivery'] ?? false),
+            'webhook_enabled' => false,
+            'webhook_url' => '',
         ];
     }
 
@@ -219,6 +223,8 @@ class SystemSettings
         $defaults = self::defaultsFor($presetKey);
         unset(
             $defaults['theme_color'],
+            $defaults['webhook_enabled'],
+            $defaults['webhook_url'],
             $defaults['company_name'],
             $defaults['company_logo'],
             $defaults['welcome_title'],

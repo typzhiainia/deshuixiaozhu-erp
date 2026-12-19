@@ -11,6 +11,15 @@ use App\Services\SystemSettings;
 @if($units->isEmpty())
 <section class="panel"><p class="empty">请先在「<a href="/admin/manage#units">基础设置</a>」添加客户单位。</p></section>
 @else
+@if(!empty($creditWarning) && $creditWarning['warning'])
+<div class="stock-warning-banner" role="alert" style="margin-bottom:14px">
+    <strong>信用风控提醒（{{ $creditWarning['unit_name'] }}）：</strong>
+    当前未结应收 <strong>{{ Billing::show($creditWarning['open_cents']) }}</strong>
+    @if($creditWarning['over_limit']) · 已超信用额度 {{ Billing::show($creditWarning['limit_cents']) }}@endif
+    @if($creditWarning['over_days']) · 最早欠款账期 {{ $creditWarning['oldest_period'] }}（已超期 {{ $creditWarning['overdue_days'] }} 天，授信上限 {{ $creditWarning['credit_days'] }} 天）@endif
+    。
+</div>
+@endif
 <form class="filter" method="get" action="/admin/orders/new">
     <label>客户单位<select name="unit_id" onchange="this.form.submit()">
         @foreach($units as $u)
@@ -21,7 +30,7 @@ use App\Services\SystemSettings;
     <button class="button">刷新报价与收货点</button>
 </form>
 
-<form method="post" action="/admin/orders" class="panel" style="margin-top:14px">
+<form method="post" action="/admin/orders" class="panel" style="margin-top:14px" data-admin-order-form>
     @csrf
     <input type="hidden" name="token" value="{{ old('token', $token) }}">
     <input type="hidden" name="unit_id" value="{{ $selectedUnitId }}">
@@ -61,7 +70,7 @@ use App\Services\SystemSettings;
                         @endif
                     </td>
                     <td>
-                        <input class="small-input" type="number" name="items[{{ $p->id }}]" step="0.01" min="0" max="999999.99" inputmode="decimal" value="{{ old('items.'.$p->id) }}" aria-label="{{ $p->name }}订购数量">
+                        <input class="small-input" type="number" name="items[{{ $p->id }}]" step="0.01" min="0" max="999999.99" inputmode="decimal" value="{{ old('items.'.$p->id) }}" aria-label="{{ $p->name }}订购数量" data-order-qty data-price-cents="{{ $p->effective_price_cents }}">
                         {{ $p->measure }}
                     </td>
                 </tr>
@@ -72,7 +81,14 @@ use App\Services\SystemSettings;
         </table>
     </div>
     @if($products->isNotEmpty())
-        <div style="margin-top:16px"><button class="primary">提交代客订货单</button></div>
+        <div class="live-order-bar">
+            <div class="live-order-metrics">
+                <span>已选 <strong data-order-count>0</strong> 款</span>
+                <span>预计含税合计 <strong data-order-total>¥0.00</strong></span>
+                <small class="muted">按 Enter 键快速跳至下一行</small>
+            </div>
+            <button class="primary">提交代客订货单</button>
+        </div>
     @endif
 </form>
 @endif

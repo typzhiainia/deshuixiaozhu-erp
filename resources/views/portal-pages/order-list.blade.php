@@ -87,7 +87,12 @@ $drivers = $drivers ?? collect();
                     <h2>智能备货净缺口单（{{ $gapCount }} 种需补货）</h2>
                     <p class="panel-sub">计算公式：<code>建议补货量 = max(0, 当日未发订单需求 + 安全库存 − 当前可用库存)</code>，导出 Excel 自动生成独立《采购补货缺口单》工作表。</p>
                 </div>
-                <a class="button" href="/admin/inventory">去登记采购入库 →</a>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                    @if(($suppliers ?? collect())->isNotEmpty())
+                        <button type="button" class="primary" data-drawer-open="drawer-restock-inbound">一键转采购入库</button>
+                    @endif
+                    <a class="button" href="/admin/inventory">去进销存 →</a>
+                </div>
             </header>
             <div class="table-wrap"><table>
                 <thead><tr><th>默认供应商</th><th>商品名称 / 编码</th><th>规格</th><th>当日待发需求</th><th>安全库存</th><th>当前可用库存</th><th>建议采购补货量</th></tr></thead>
@@ -106,6 +111,47 @@ $drivers = $drivers ?? collect();
                 </tbody>
             </table></div>
         </section>
+        @if(($suppliers ?? collect())->isNotEmpty())
+        <div class="ui-drawer" id="drawer-restock-inbound" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-restock-title">
+            <div class="ui-drawer-backdrop" data-drawer-close></div>
+            <div class="ui-drawer-panel" style="width:min(760px,100vw)">
+                <header class="ui-drawer-head">
+                    <h3 id="drawer-restock-title">补货缺口一键转采购入库</h3>
+                    <button type="button" class="ui-drawer-close" data-drawer-close aria-label="关闭">×</button>
+                </header>
+                <form class="ui-drawer-body" method="post" action="/admin/summary/restock-inbound">@csrf
+                    <input type="hidden" name="token" value="{{ \Illuminate\Support\Str::uuid() }}">
+                    <input type="hidden" name="day" value="{{ $day }}">
+                    <div class="ui-drawer-fields">
+                        <p class="drawer-tip">确认供应商、入库数量与不含税单价后，将直接生成对应的采购入库流水并更新移动加权均价。</p>
+                        <div class="table-wrap" style="max-height:55vh;overflow:auto"><table>
+                            <thead><tr><th>商品</th><th>供应商</th><th style="width:110px">入库量</th><th style="width:115px">入库单价(元)</th></tr></thead>
+                            <tbody>
+                            @foreach($replenish->where('gap', '>', 0)->values() as $idx => $g)
+                                <tr>
+                                    <td><strong>{{ $g->name }}</strong><br><small class="muted">{{ $g->spec }} / {{ $g->measure }}</small><input type="hidden" name="items[{{ $idx }}][product_id]" value="{{ $g->product_id }}"></td>
+                                    <td>
+                                        <select name="items[{{ $idx }}][supplier_id]" required>
+                                            @foreach($suppliers as $sup)
+                                                <option value="{{ $sup->id }}" @selected((int) ($g->supplier_id ?? 0) === (int) $sup->id)>{{ $sup->name }}</option>
+                                            @endforeach
+                                        </select>
+                                    </td>
+                                    <td><input class="small-input" type="number" name="items[{{ $idx }}][quantity]" step="0.01" min="0.01" max="999999.99" value="{{ number_format($g->gap / 100, 2, '.', '') }}" required></td>
+                                    <td><input class="small-input" type="number" name="items[{{ $idx }}][unit_cost]" step="0.01" min="0" max="999999.99" value="0.00" required></td>
+                                </tr>
+                            @endforeach
+                            </tbody>
+                        </table></div>
+                    </div>
+                    <footer class="ui-drawer-foot">
+                        <button type="button" class="button" data-drawer-close>取消</button>
+                        <button class="primary">确认生成入库单</button>
+                    </footer>
+                </form>
+            </div>
+        </div>
+        @endif
         @endif
 
         <section class="panel">

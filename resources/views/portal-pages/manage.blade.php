@@ -146,8 +146,27 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
         <label class="span">日常经营费用科目（逗号或换行分隔）
             <textarea name="expense_categories" rows="2" maxlength="1000" required>{{ old('expense_categories', implode('，', $settings['expense_categories'])) }}</textarea>
         </label>
+        <label>Webhook 消息推送
+            <select name="webhook_enabled">
+                <option value="0" @selected(!($settings['webhook_enabled'] ?? false))>关闭</option>
+                <option value="1" @selected($settings['webhook_enabled'] ?? false)>开启（支持企微 / 钉钉 / 飞书）</option>
+            </select>
+        </label>
+        <label class="span">Webhook 群机器人地址（选填）
+            <input name="webhook_url" type="url" maxlength="300" value="{{ old('webhook_url', $settings['webhook_url'] ?? '') }}" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...">
+        </label>
         <div class="end"><button class="primary">保存系统配置</button></div>
     </form>
+    @if(!empty($settings['webhook_url']))
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid #e5ece8">
+        <form method="post" action="/admin/settings/webhook-test">@csrf
+            <button class="button">发送测试消息</button>
+        </form>
+        <form method="post" action="/admin/settings/webhook-alerts">@csrf
+            <button class="button">立即推送今日预警播报</button>
+        </form>
+    </div>
+    @endif
 </section>
 
 <section class="panel settings-panel" id="units">
@@ -176,6 +195,8 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
                     'contact' => $u->contact ?? '',
                     'phone' => $u->phone ?? '',
                     'discount' => Quantity::show($discountBp),
+                    'credit_limit' => ((int) ($u->credit_limit_cents ?? 0)) > 0 ? number_format(((int) $u->credit_limit_cents) / 100, 2, '.', '') : '0',
+                    'credit_days' => (int) ($u->credit_days ?? 0),
                     'active' => ($buyer?->active ?? true) ? '1' : '0',
                     'address' => $u->address ?? '',
                 ], JSON_UNESCAPED_UNICODE);
@@ -366,6 +387,8 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
                 <label>联系人<input name="contact" required maxlength="60"></label>
                 <label>联系电话<input name="phone" required maxlength="40"></label>
                 <label>客户价格折扣（%，100 为标准价，95 为 95 折）<input name="discount" type="number" min="1" max="200" step="0.01" value="100"></label>
+                <label>信用额度上限（元，0 为不限）<input name="credit_limit" type="number" min="0" max="9999999.99" step="0.01" value="0"></label>
+                <label>最大授信账期（天，0 为不限）<input name="credit_days" type="number" min="0" max="365" step="1" value="0"></label>
                 <label>账号状态<select name="active"><option value="1">启用</option><option value="0">停用</option></select></label>
                 <label>收货地址<input name="address" required maxlength="220"></label>
                 <label><span data-pwd-label>初始密码</span><input type="password" name="account_password" minlength="10" maxlength="72" autocomplete="new-password" required></label>
