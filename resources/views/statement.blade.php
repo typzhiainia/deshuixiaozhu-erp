@@ -49,7 +49,7 @@
         </tbody>
     </table></div>
 </section>
-@php($canManageStatement = in_array(auth()->user()?->role, ['admin', 'finance'], true))
+@php $canManageStatement = in_array(auth()->user()?->role, ['admin', 'finance'], true); @endphp
 <section class="panel no-print">
     @if($unitOnly)
         <p class="muted">仅显示本单位订单，合并对账及统一发票由供货方财务管理。</p>

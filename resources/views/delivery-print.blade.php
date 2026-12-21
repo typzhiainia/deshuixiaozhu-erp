@@ -19,7 +19,7 @@ body{font:16px/1.5 sans-serif;margin:24px auto;max-width:960px;padding:0 16px}
 </form>
 @if($errors->any())<p role="alert">{{ $errors->first() }}</p>@endif
 </div>
-@php($status=['submitted'=>'待配送','dispatching'=>'配送中','delivered'=>'已配送','cancelled'=>'已撤销'])
+@php $status=['submitted'=>'待配送','dispatching'=>'配送中','delivered'=>'已配送','cancelled'=>'已撤销']; @endphp
 @foreach($orders as $order)
     @include('portal-pages.delivery-slip', ['lines'=>$lines->get($order->id,collect())])
 @endforeach

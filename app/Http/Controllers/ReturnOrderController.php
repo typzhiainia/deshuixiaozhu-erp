@@ -86,6 +86,21 @@ class ReturnOrderController
             throw ValidationException::withMessages(['quantity' => '选择「退回可用库存」时，须指定商品并填写大于 0 的数量。']);
         }
 
+        if (!empty($data['order_id'])) {
+            $order = DB::table('orders')->find($data['order_id']);
+            if (!$order || (int) $order->unit_id !== (int) $data['unit_id']) {
+                throw ValidationException::withMessages(['order_id' => '关联订单不属于所选客户单位。']);
+            }
+            $delivered = 0;
+            foreach (DB::table('order_lines')->where('order_id', $order->id)->whereNotNull('price_cents')->get(['price_cents', 'actual']) as $l) {
+                $delivered += \App\Services\Billing::line((int) $l->price_cents, (int) ($l->actual ?? 0)) ?? 0;
+            }
+            $returned = (int) DB::table('return_orders')->where('order_id', $order->id)->whereNull('voided_at')->sum('amount_cents');
+            if ($amountCents > max(0, $delivered - $returned)) {
+                throw ValidationException::withMessages(['amount' => '扣减金额超过该订单剩余可退金额（已实送 '.\App\Services\Billing::show($delivered).'，已退 '.\App\Services\Billing::show($returned).'）。']);
+            }
+        }
+
         try {
             DB::transaction(function () use ($request, $data, $amountCents, $qty) {
                 if (DB::table('return_orders')->where('token', $data['token'])->lockForUpdate()->exists()) {

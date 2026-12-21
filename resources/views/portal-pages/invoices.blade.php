@@ -12,7 +12,7 @@
 
 @if(auth()->user()?->role === 'unit_finance')
 <section class="panel">
-    @php($month = request('period') ?: now()->format('Y-m'))
+    @php $month = request('period') ?: now()->format('Y-m'); @endphp
     <header class="panel-head-row">
         <div>
             <h2>{{ $month }} 本单位对账入口</h2>

@@ -77,7 +77,7 @@ use App\Services\SystemSettings;
                         {{ Billing::show($p->effective_price_cents) }} / {{ $p->measure }}
                         @if(($p->tax_rate_bp ?? 0) > 0)<br><small class="muted">税率 {{ Pricing::formatTaxRate((int)$p->tax_rate_bp) }}</small>@endif
                         @if(isset($historyPrices[$p->id]))
-                            @php($hp = $historyPrices[$p->id])
+                            @php $hp = $historyPrices[$p->id]; @endphp
                             <br><small class="{{ $p->effective_price_cents < $hp['min_cents'] ? 'biz-alert' : 'muted' }}">上次 {{ Billing::show($hp['last_cents']) }}（{{ substr($hp['last_date'], 5) }}）· 最低 {{ Billing::show($hp['min_cents']) }}</small>
                         @endif
                     </td>

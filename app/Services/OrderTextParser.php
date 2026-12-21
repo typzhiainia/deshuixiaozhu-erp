@@ -36,9 +36,11 @@ class OrderTextParser
                 continue;
             }
 
-            $product = self::findBestProduct($keyword, $products);
+            $product = self::findBestProduct($keyword, $products, $suggest);
             if (!$product) {
-                $unmatched[] = ['raw' => $line, 'reason' => "未匹配到商品「{$keyword}」"];
+                $unmatched[] = ['raw' => $line, 'reason' => $suggest
+                    ? "未精确匹配「{$keyword}」，疑似「{$suggest}」，请手动确认"
+                    : "未匹配到商品「{$keyword}」"];
                 continue;
             }
 
@@ -54,8 +56,9 @@ class OrderTextParser
         return ['matched' => $matched, 'unmatched' => $unmatched];
     }
 
-    private static function findBestProduct(string $keyword, Collection $products): ?object
+    private static function findBestProduct(string $keyword, Collection $products, ?string &$suggest = null): ?object
     {
+        $suggest = null;
         $needle = mb_strtolower(trim($keyword));
         // 1. Exact SKU / barcode / name
         foreach ($products as $p) {
@@ -66,19 +69,30 @@ class OrderTextParser
                 return $p;
             }
         }
-        // 2. Contains match (prefer shortest product name containing keyword or keyword containing name)
+        // 2. Product name contains the keyword (prefer the closest length)
         $best = null;
         $bestScore = PHP_INT_MAX;
         foreach ($products as $p) {
             $name = mb_strtolower((string) $p->name);
-            if (str_contains($name, $needle) || str_contains($needle, $name)) {
-                $score = abs(mb_strlen($name) - mb_strlen($needle));
+            if (str_contains($name, $needle)) {
+                $score = mb_strlen($name) - mb_strlen($needle);
                 if ($score < $bestScore) {
                     $bestScore = $score;
                     $best = $p;
                 }
             }
         }
-        return $best;
+        if ($best) {
+            return $best;
+        }
+        // 3. Keyword merely contains a product name: only suggest, never auto-fill
+        foreach ($products as $p) {
+            $name = mb_strtolower((string) $p->name);
+            if ($name !== '' && str_contains($needle, $name)) {
+                $suggest = $p->name;
+                break;
+            }
+        }
+        return null;
     }
 }

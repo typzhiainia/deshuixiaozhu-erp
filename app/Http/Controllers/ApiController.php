@@ -67,9 +67,12 @@ class ApiController
         if ($plain === '') {
             return null;
         }
-        $row = DB::table('api_tokens')
-            ->where('token_hash', hash('sha256', $plain))
-            ->whereNull('revoked_at')
+        $row = DB::table('api_tokens as t')
+            ->join('users as u', 'u.id', '=', 't.user_id')
+            ->where('t.token_hash', hash('sha256', $plain))
+            ->whereNull('t.revoked_at')
+            ->where('u.active', true)
+            ->select('t.*')
             ->first();
         if (!$row) {
             return null;
@@ -185,6 +188,14 @@ class ApiController
         $contracts = \App\Services\Pricing::contractsForUnit((int) $unit->id, $data['delivery_date']);
         $productIds = array_map(fn ($i) => (int) $i['product_id'], $data['items']);
         $products = DB::table('products')->whereIn('id', $productIds)->where('active', true)->get()->keyBy('id');
+        $invalid = array_values(array_unique(array_filter($productIds, fn ($pid) => !$products->has($pid))));
+        if ($invalid) {
+            return response()->json([
+                'error' => 'Unprocessable Entity',
+                'message' => '包含已下架或不存在的商品，整单未提交。',
+                'invalid_product_ids' => $invalid,
+            ], 422);
+        }
 
         $orderId = DB::transaction(function () use ($tokenRow, $unit, $data, $discountBp, $contracts, $products) {
             $number = 'API-'.str_replace('-', '', $data['delivery_date']).'-'.strtoupper(Str::random(4));

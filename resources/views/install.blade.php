@@ -1,4 +1,4 @@
-@php($brandName = rescue(fn () => \App\Services\SystemSettings::get('company_name'), config('app.name'), false) ?: config('app.name'))
+@php $brandName = rescue(fn () => \App\Services\SystemSettings::get('company_name'), config('app.name'), false) ?: config('app.name'); @endphp
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>首次安装 · {{ $brandName }}</title>

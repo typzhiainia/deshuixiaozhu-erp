@@ -201,7 +201,7 @@ $drivers = $drivers ?? collect();
         <div class="order-list-toolbar" style="flex-wrap:wrap;gap:10px">
             <nav class="order-tabs" aria-label="按订单状态筛选">
                 @foreach([''=>'全部订单']+$progressLabels as $value=>$label)
-                    @php($query = array_filter($dateFilter+['status'=>$value]))
+                    @php $query = array_filter($dateFilter+['status'=>$value]); @endphp
                     <a href="{{ $listPath.($query?'?'.http_build_query($query):'') }}" data-pjax @if(($selectedStatus??'')===$value) aria-current="page" @endif>{{ $label }}</a>
                 @endforeach
             </nav>
@@ -228,8 +228,8 @@ $drivers = $drivers ?? collect();
             <thead><tr>@if($page==='deliveries')<th style="width:40px"><input type="checkbox" data-select-all-print aria-label="全选本页可操作订单" title="全选本页"></th><th>打印 / 配送员</th>@endif<th>订单号</th>@if($admin)<th>单位</th>@endif<th>交付方式</th><th>交付日期</th><th>状态</th><th style="width:100px">操作</th></tr></thead>
             <tbody>
             @forelse($orders as $order)
-                @php($progress = OrderRecords::progress($order))
-                @php($mLabel = \App\Services\SystemSettings::FULFILLMENT_METHODS[$order->fulfillment_method ?? 'delivery'] ?? '自有车队配送')
+                @php $progress = OrderRecords::progress($order); @endphp
+                @php $mLabel = \App\Services\SystemSettings::FULFILLMENT_METHODS[$order->fulfillment_method ?? 'delivery'] ?? '自有车队配送'; @endphp
                 <tr>
                     @if($page==='deliveries')
                     <td data-label="选择">@if($order->status!=='cancelled')<input type="checkbox" form="delivery-print-selection" name="ids[]" value="{{ $order->id }}" aria-label="选择 {{ $order->number }}">@endif</td>

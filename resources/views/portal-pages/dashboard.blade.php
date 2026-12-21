@@ -76,7 +76,7 @@ $welcomeSubtitle = $dashSettings['welcome_subtitle'] !== ''
 @foreach($tasks as $label=>$value)
 <a href="{{ $taskLinks[$loop->index] ?? '/admin/dashboard' }}"><span class="db-task-icon">{!! $iconSvg($taskIcons[$loop->index] ?? $taskIcons[0]) !!}</span><span>{{ $label }}</span><b>{{ $value }}</b></a>
 @endforeach</section>
-<section class="db-trend"><div class="db-head"><h2>订购与实送趋势</h2><nav>@foreach([7,30,90] as $range)@php($rangeQuery = array_filter(['days' => $range, 'q' => $keyword !== '' ? $keyword : null, 'status' => request('status')]))<a href="/admin/dashboard?{{ http_build_query($rangeQuery) }}" @if($days===$range) aria-current="page" @endif>{{ $range }} 天</a>@endforeach</nav></div>
+<section class="db-trend"><div class="db-head"><h2>订购与实送趋势</h2><nav>@foreach([7,30,90] as $range)@php $rangeQuery = array_filter(['days' => $range, 'q' => $keyword !== '' ? $keyword : null, 'status' => request('status')]); @endphp<a href="/admin/dashboard?{{ http_build_query($rangeQuery) }}" @if($days===$range) aria-current="page" @endif>{{ $range }} 天</a>@endforeach</nav></div>
 <p>绿色为原单订购金额，橙色为实送金额（含补送）{{ $missing?'（仅含已定价商品）':'' }}</p>
 <div class="trend-bars" role="group" aria-label="按送货日期展示订购与实送金额">
 @foreach($trend as $day=>$amounts)

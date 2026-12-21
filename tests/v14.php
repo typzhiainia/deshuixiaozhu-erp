@@ -266,4 +266,48 @@ $apiCreateResp = $apiCtrl->createOrder($makeReq($admin, 'POST', '/api/v1/orders'
 check14($apiCreateResp->getStatusCode() === 201, 'API createOrder should return 201');
 echo "  [7] 开放 REST API：10 个端点（含 POST 下单、401 鉴权拦截与 200/201 响应） ✓\n";
 
+// 8. 回归：停用账号 Token 失效、下架商品整单拒绝、退货单业务校验、识单不乱匹配
+DB::table('users')->whereId($admin->id)->update(['active' => false]);
+check14($apiCtrl->products($makeReq($admin, 'GET', '/api/v1/products', [], [], $hdr))->getStatusCode() === 401, 'Deactivated user token must return 401');
+DB::table('users')->whereId($admin->id)->update(['active' => true]);
+
+$inactiveProd = DB::table('products')->insertGetId([
+    'sku' => 'SKU-V14-OFF', 'name' => '下架商品', 'category' => '其他', 'spec' => 'x', 'measure' => '件',
+    'price_cents' => 100, 'tax_rate_bp' => 0, 'active' => false, 'trace_required' => false,
+]);
+$ordersBefore = DB::table('orders')->count();
+$rejected = $apiCtrl->createOrder($makeReq($admin, 'POST', '/api/v1/orders', [
+    'unit_id' => $unitId, 'delivery_date' => $today, 'token' => (string) Str::uuid(),
+    'items' => [['product_id' => $prodA, 'quantity' => 1], ['product_id' => $inactiveProd, 'quantity' => 1]],
+], [], $hdr));
+check14($rejected->getStatusCode() === 422 && DB::table('orders')->count() === $ordersBefore, 'Inactive product should reject whole API order with 422');
+
+$otherUnitId = DB::table('units')->insertGetId([
+    'name' => '其他客户', 'contact' => 'x', 'phone' => '1', 'address' => 'x', 'discount_bp' => 10000,
+]);
+$wrongUnit = false;
+try {
+    $returnsCtrl->store($makeReq($admin, 'POST', '/admin/returns', [
+        'token' => (string) Str::uuid(), 'unit_id' => $otherUnitId, 'order_id' => $orderId, 'amount' => '1.00',
+        'disposition' => 'credit', 'occurred_on' => $today, 'reason' => '串单测试',
+    ]));
+} catch (\Illuminate\Validation\ValidationException $e) {
+    $wrongUnit = isset($e->errors()['order_id']);
+}
+check14($wrongUnit, 'Return order must reject order from another unit');
+$overAmount = false;
+try {
+    $returnsCtrl->store($makeReq($admin, 'POST', '/admin/returns', [
+        'token' => (string) Str::uuid(), 'unit_id' => $unitId, 'order_id' => $orderId, 'amount' => '999999.00',
+        'disposition' => 'credit', 'occurred_on' => $today, 'reason' => '超额测试',
+    ]));
+} catch (\Illuminate\Validation\ValidationException $e) {
+    $overAmount = isset($e->errors()['amount']);
+}
+check14($overAmount, 'Return amount must not exceed remaining returnable amount');
+
+$fuzzy = OrderTextParser::parse('大白菜甲 2箱', DB::table('products')->get());
+check14(count($fuzzy['matched']) === 0 && count($fuzzy['unmatched']) === 1, 'Keyword containing a product name must not auto-match');
+echo "  [8] 回归修复：停用账号 Token 失效、下架商品整单 422、退货单串单/超额拦截、识单不乱匹配 ✓\n";
+
 echo "V1.4 platform OK\n";
