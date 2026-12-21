@@ -1,0 +1,269 @@
+<?php
+
+use App\Http\Controllers\ApiController;
+use App\Http\Controllers\ManagementController;
+use App\Http\Controllers\PaymentProofController;
+use App\Http\Controllers\ProcurementReportController;
+use App\Http\Controllers\ReturnOrderController;
+use App\Http\Controllers\TraceController;
+use App\Models\User;
+use App\Services\Inventory;
+use App\Services\MonthlyLedger;
+use App\Services\OrderTextParser;
+use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\View;
+use Illuminate\Support\Str;
+use Illuminate\Support\ViewErrorBag;
+
+require __DIR__.'/../vendor/autoload.php';
+foreach (['APP_ENV' => 'local', 'DB_CONNECTION' => 'sqlite', 'DB_DATABASE' => ':memory:', 'SESSION_DRIVER' => 'array'] as $k => $v) {
+    $_SERVER[$k] = $_ENV[$k] = $v;
+}
+$app = require __DIR__.'/../bootstrap/app.php';
+$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+
+function check14(bool $ok, string $message): void
+{
+    if (!$ok) {
+        throw new RuntimeException($message);
+    }
+}
+
+$makeReq = function (User $user, string $method, string $uri, array $params = [], array $files = [], array $headers = []) use ($app): Request {
+    $req = Request::create($uri, $method, $params, [], $files);
+    foreach ($headers as $k => $v) {
+        $req->headers->set($k, $v);
+    }
+    $req->setLaravelSession($app->make('session')->driver());
+    $req->setUserResolver(fn () => $user);
+    $app->instance('request', $req);
+    $app->make('auth')->setUser($user);
+    View::share('errors', new ViewErrorBag());
+    return $req;
+};
+
+Artisan::call('migrate', ['--force' => true]);
+Storage::fake('local');
+
+$admin = User::create([
+    'name' => '管理员',
+    'username' => 'admin',
+    'password' => 'Secret-Pass-123!',
+    'role' => 'admin',
+    'active' => true,
+]);
+
+$unitId = DB::table('units')->insertGetId([
+    'name' => '东线食堂客户',
+    'contact' => '周经理',
+    'phone' => '13800001111',
+    'address' => '东环路 10 号',
+    'route_name' => '东线',
+    'discount_bp' => 10000,
+]);
+
+$supId = DB::table('upstream_suppliers')->insertGetId([
+    'name' => '绿源基地',
+    'category' => '蔬菜',
+    'contact' => '刘总',
+    'phone' => '13900002222',
+    'active' => true,
+]);
+
+$prodA = DB::table('products')->insertGetId([
+    'sku' => 'SKU-V14-A',
+    'barcode' => '690000000001',
+    'name' => '土豆',
+    'category' => '根茎类',
+    'spec' => '10kg/袋',
+    'measure' => '袋',
+    'price_cents' => 3000,
+    'tax_rate_bp' => 0,
+    'default_supplier_id' => $supId,
+    'active' => true,
+    'trace_required' => true,
+]);
+
+$prodB = DB::table('products')->insertGetId([
+    'sku' => 'SKU-V14-B',
+    'name' => '大白菜',
+    'category' => '叶菜类',
+    'spec' => '5kg/箱',
+    'measure' => '箱',
+    'price_cents' => 2000,
+    'tax_rate_bp' => 0,
+    'default_supplier_id' => $supId,
+    'active' => true,
+    'trace_required' => false,
+]);
+
+$today = today()->toDateString();
+$period = now()->format('Y-m');
+
+// 1. 微信文本智能识单
+$parsed = OrderTextParser::parse("1. 土豆 10袋\n大白菜x2.5箱\n不存在的商品 3斤", DB::table('products')->get());
+check14(count($parsed['matched']) === 2 && count($parsed['unmatched']) === 1, 'OrderTextParser match/unmatch mismatch');
+check14($parsed['matched'][0]['product_id'] === $prodA && (float) $parsed['matched'][0]['quantity'] === 10.0, 'First parsed item mismatch');
+echo "  [1] 微信文本智能识单：匹配土豆/大白菜，识别异常行提示 ✓\n";
+
+// 2. 售后退货单 + 月度账本冲减 + 退回库存
+Inventory::record([
+    'token' => (string) Str::uuid(),
+    'kind' => 'purchase',
+    'product_id' => $prodA,
+    'supplier_id' => $supId,
+    'quantity' => '10',
+    'unit_cost' => '15.00',
+    'note' => '期初采购',
+], $admin->id);
+$orderId = DB::table('orders')->insertGetId([
+    'number' => 'ORD-V14-01',
+    'unit_id' => $unitId,
+    'unit_name' => '东线食堂客户',
+    'user_id' => $admin->id,
+    'delivery_date' => $today,
+    'cutoff_at' => now()->endOfDay(),
+    'contact' => '周经理',
+    'phone' => '13800001111',
+    'address' => '东环路 10 号',
+    'status' => 'delivered',
+    'submit_token' => (string) Str::uuid(),
+    'version' => 2,
+    'created_at' => now(),
+    'updated_at' => now(),
+]);
+$lineId = DB::table('order_lines')->insertGetId([
+    'order_id' => $orderId,
+    'product_id' => $prodA,
+    'name' => '土豆',
+    'spec' => '10kg/袋',
+    'measure' => '袋',
+    'requested' => 400,
+    'actual' => 400, // 120元
+    'price_cents' => 3000,
+    'tax_rate_bp' => 0,
+]);
+
+$returnsCtrl = new ReturnOrderController();
+$returnsCtrl->store($makeReq($admin, 'POST', '/admin/returns', [
+    'token' => (string) Str::uuid(),
+    'unit_id' => $unitId,
+    'order_id' => $orderId,
+    'product_id' => $prodA,
+    'quantity' => '1',
+    'amount' => '30.00',
+    'disposition' => 'restock',
+    'occurred_on' => $today,
+    'reason' => '客户退回1袋',
+]));
+$ledger = MonthlyLedger::report($period);
+check14($ledger['rows']['unit-'.$unitId]['due'] === 9000, 'Expected due 9000 after 30 return, got '.$ledger['rows']['unit-'.$unitId]['due']);
+check14((int) DB::table('stock_movements')->where('product_id', $prodA)->latest('id')->value('balance') === 1100, 'Expected stock restocked to 11.00');
+echo "  [2] 售后退货单：退回库存并自动冲减客户月度应收 (120→90) ✓\n";
+
+// 3. 装车核对单
+$subOrderId = DB::table('orders')->insertGetId([
+    'number' => 'ORD-V14-LOAD',
+    'unit_id' => $unitId,
+    'unit_name' => '东线食堂客户',
+    'user_id' => $admin->id,
+    'delivery_date' => $today,
+    'cutoff_at' => now()->endOfDay(),
+    'contact' => '周经理',
+    'phone' => '13800001111',
+    'address' => '东环路 10 号',
+    'status' => 'submitted',
+    'submit_token' => (string) Str::uuid(),
+    'version' => 1,
+    'created_at' => now(),
+    'updated_at' => now(),
+]);
+$loadingHtml = (new ProcurementReportController())->loadingSheet($makeReq($admin, 'GET', '/admin/deliveries/loading-sheet', ['day' => $today, 'route' => '东线']))->render();
+check14(str_contains($loadingHtml, '东线') && str_contains($loadingHtml, 'ORD-V14-LOAD'), 'Loading sheet missing route or order');
+echo "  [3] 配送路线与装车核对单：按路线筛选渲染 ✓\n";
+
+// 4. 供应商资质 + 公开溯源页 + 热敏标签打印
+$traceCtrl = new TraceController();
+$traceCtrl->storeCertificate($makeReq($admin, 'POST', '/admin/certificates', [
+    'supplier_id' => $supId,
+    'doc_type' => '农残检测报告',
+    'doc_no' => 'JC-2026-001',
+    'expires_on' => today()->addDays(15)->toDateString(),
+]));
+$batchId = DB::table('delivery_batches')->insertGetId([
+    'order_line_id' => $lineId,
+    'lot' => 'LOT-V14-TRACE',
+    'quantity' => 400,
+    'expires_on' => today()->addDays(10)->toDateString(),
+]);
+$traceHtml = $traceCtrl->publicTrace('LOT-V14-TRACE')->render();
+check14(str_contains($traceHtml, '绿源基地') && str_contains($traceHtml, '农残检测报告'), 'Public trace missing supplier or certificate');
+$labelHtml = $traceCtrl->label($makeReq($admin, 'GET', "/admin/supplier/batches/{$batchId}/label"), (int) $batchId)->render();
+check14(str_contains($labelHtml, '80×50mm') && str_contains($labelHtml, 'LOT-V14-TRACE'), 'Thermal label missing lot');
+echo "  [4] 资质档案、公开溯源页与 80×50mm 热敏标签打印 ✓\n";
+
+// 5. 经营驾驶舱风控雷达（滞销库存 + 进价暴涨）
+Inventory::record([
+    'token' => (string) Str::uuid(),
+    'kind' => 'purchase',
+    'product_id' => $prodA,
+    'supplier_id' => $supId,
+    'quantity' => '5',
+    'unit_cost' => '22.00', // 较 15.00 涨幅 47% (>20%)
+    'note' => '测试涨价',
+], $admin->id);
+$mgmtHtml = (new ManagementController())->index($makeReq($admin, 'GET', '/admin/management'))->render();
+check14(str_contains($mgmtHtml, '滞销库存') && str_contains($mgmtHtml, '进价暴涨'), 'Management radar missing slow stock or price spike');
+echo "  [5] 经营驾驶舱风控雷达：沉睡客户、滞销库存与进价暴涨预警 ✓\n";
+
+// 6. 客户上传转账凭证 + 财务核销
+$stmtId = DB::table('statements')->insertGetId([
+    'subject' => 'unit-'.$unitId,
+    'period' => $period,
+    'name' => '东线食堂客户',
+    'snapshot' => '[]',
+    'amount_cents' => 9000,
+    'created_at' => now(),
+    'updated_at' => now(),
+]);
+$proofCtrl = new PaymentProofController();
+$fakeProof = UploadedFile::fake()->image('slip.jpg', 300, 300);
+$proofCtrl->submit($makeReq($admin, 'POST', "/invoices/statements/{$stmtId}/proof", [
+    'amount' => '90.00',
+    'note' => '对公尾号8888',
+], ['proof' => $fakeProof]), (int) $stmtId);
+$proofId = (int) DB::table('payment_proofs')->latest('id')->value('id');
+$proofCtrl->approve($makeReq($admin, 'POST', "/admin/payment-proofs/{$proofId}/approve"), $proofId);
+check14((int) DB::table('receipts')->where('statement_id', $stmtId)->sum('amount_cents') === 9000, 'Approved proof should create 90.00 receipt');
+echo "  [6] 转账凭证上传与财务一键核销：自动生成正式收款记录 ✓\n";
+
+// 7. 开放 REST API + Bearer Token
+$apiCtrl = new ApiController();
+$apiCtrl->createToken($makeReq($admin, 'POST', '/admin/api-tokens', ['name' => 'BI Sync']));
+$plainToken = session('new_api_token');
+check14(is_string($plainToken) && str_starts_with($plainToken, 'dsk_'), 'API token should be generated with dsk_ prefix');
+$unauthResp = $apiCtrl->products($makeReq($admin, 'GET', '/api/v1/products'));
+check14($unauthResp->getStatusCode() === 401, 'API should reject missing token with 401');
+$okResp = $apiCtrl->products($makeReq($admin, 'GET', '/api/v1/products', [], [], ['Authorization' => 'Bearer '.$plainToken]));
+check14($okResp->getStatusCode() === 200 && count($okResp->getData(true)['data']) >= 2, 'API products should return 200 with items');
+$hdr = ['Authorization' => 'Bearer '.$plainToken];
+check14($apiCtrl->units($makeReq($admin, 'GET', '/api/v1/units', [], [], $hdr))->getStatusCode() === 200, 'API units failed');
+check14($apiCtrl->suppliers($makeReq($admin, 'GET', '/api/v1/suppliers', [], [], $hdr))->getStatusCode() === 200, 'API suppliers failed');
+check14($apiCtrl->orderDetail($makeReq($admin, 'GET', "/api/v1/orders/{$orderId}", [], [], $hdr), (int) $orderId)->getStatusCode() === 200, 'API orderDetail failed');
+check14($apiCtrl->statements($makeReq($admin, 'GET', '/api/v1/statements', [], [], $hdr))->getStatusCode() === 200, 'API statements failed');
+check14($apiCtrl->returns($makeReq($admin, 'GET', '/api/v1/returns', [], [], $hdr))->getStatusCode() === 200, 'API returns failed');
+check14($apiCtrl->containers($makeReq($admin, 'GET', '/api/v1/containers', [], [], $hdr))->getStatusCode() === 200, 'API containers failed');
+$apiCreateResp = $apiCtrl->createOrder($makeReq($admin, 'POST', '/api/v1/orders', [
+    'unit_id' => $unitId,
+    'delivery_date' => $today,
+    'token' => (string) Str::uuid(),
+    'items' => [['product_id' => $prodA, 'quantity' => 2]],
+], [], $hdr));
+check14($apiCreateResp->getStatusCode() === 201, 'API createOrder should return 201');
+echo "  [7] 开放 REST API：10 个端点（含 POST 下单、401 鉴权拦截与 200/201 响应） ✓\n";
+
+echo "V1.4 platform OK\n";

@@ -1,0 +1,216 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\Inventory;
+use App\Services\OperationLog;
+use App\Services\Quantity;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+class ReturnOrderController
+{
+    public const DISPOSITIONS = [
+        'credit' => '仅质量扣款/折让（不动库存）',
+        'restock' => '退回可用库存（入库冲减）',
+        'loss' => '退回直接报损',
+    ];
+
+    public function index(Request $request)
+    {
+        $data = $request->validate([
+            'month' => 'nullable|date_format:Y-m',
+            'unit_id' => 'nullable|integer|exists:units,id',
+        ]);
+        $month = $data['month'] ?? now()->format('Y-m');
+        $start = Carbon::createFromFormat('!Y-m', $month);
+        $end = $start->copy()->addMonth();
+        $selectedUnit = isset($data['unit_id']) ? (int) $data['unit_id'] : null;
+
+        $units = DB::table('units')->orderBy('name')->get(['id', 'name']);
+        $products = DB::table('products')->orderByDesc('active')->orderBy('name')->get(['id', 'name', 'spec', 'measure', 'price_cents']);
+
+        $returns = DB::table('return_orders as r')
+            ->join('units as u', 'u.id', '=', 'r.unit_id')
+            ->join('users as usr', 'usr.id', '=', 'r.user_id')
+            ->leftJoin('orders as o', 'o.id', '=', 'r.order_id')
+            ->where('r.occurred_on', '>=', $start->toDateString())
+            ->where('r.occurred_on', '<', $end->toDateString())
+            ->when($selectedUnit, fn ($q) => $q->where('r.unit_id', $selectedUnit))
+            ->select('r.*', 'u.name as unit_name', 'usr.name as actor', 'o.number as order_number')
+            ->latest('r.id')
+            ->paginate(25)
+            ->withQueryString();
+
+        $totalAmount = (int) DB::table('return_orders')
+            ->where('occurred_on', '>=', $start->toDateString())
+            ->where('occurred_on', '<', $end->toDateString())
+            ->when($selectedUnit, fn ($q) => $q->where('unit_id', $selectedUnit))
+            ->whereNull('voided_at')
+            ->sum('amount_cents');
+
+        return view('portal', [
+            'page' => 'returns',
+            'month' => $month,
+            'selectedUnit' => $selectedUnit,
+            'units' => $units,
+            'products' => $products,
+            'returns' => $returns,
+            'totalAmount' => $totalAmount,
+            'token' => (string) Str::uuid(),
+        ]);
+    }
+
+    public function store(Request $request)
+    {
+        $data = $request->validate([
+            'token' => 'required|uuid',
+            'unit_id' => 'required|integer|exists:units,id',
+            'order_id' => 'nullable|integer|exists:orders,id',
+            'product_id' => 'nullable|integer|exists:products,id',
+            'product_name' => 'nullable|string|max:80',
+            'quantity' => ['nullable', 'numeric', 'min:0', 'max:999999.99'],
+            'amount' => ['required', 'numeric', 'min:0.01', 'max:999999.99', 'decimal:0,2'],
+            'disposition' => 'required|in:credit,restock,loss',
+            'occurred_on' => 'required|date_format:Y-m-d',
+            'reason' => 'required|string|max:200',
+        ]);
+
+        $amountCents = Quantity::parse($data['amount']);
+        $qty = isset($data['quantity']) && $data['quantity'] !== '' ? Quantity::parse((string) $data['quantity']) : 0;
+
+        if ($data['disposition'] === 'restock' && (empty($data['product_id']) || $qty <= 0)) {
+            throw ValidationException::withMessages(['quantity' => '选择「退回可用库存」时，须指定商品并填写大于 0 的数量。']);
+        }
+
+        try {
+            DB::transaction(function () use ($request, $data, $amountCents, $qty) {
+                if (DB::table('return_orders')->where('token', $data['token'])->lockForUpdate()->exists()) {
+                    return;
+                }
+                $unit = DB::table('units')->lockForUpdate()->find($data['unit_id']);
+                $product = !empty($data['product_id']) ? DB::table('products')->find($data['product_id']) : null;
+                $productName = $product ? $product->name : trim((string) ($data['product_name'] ?? '质量折让'));
+                if ($productName === '') {
+                    $productName = '质量折让';
+                }
+                $number = 'RT-'.str_replace('-', '', $data['occurred_on']).'-'.strtoupper(Str::random(4));
+
+                $id = DB::table('return_orders')->insertGetId([
+                    'number' => $number,
+                    'unit_id' => $unit->id,
+                    'billing_entity_id' => $unit->billing_entity_id,
+                    'order_id' => $data['order_id'] ?? null,
+                    'product_id' => $product?->id,
+                    'product_name' => $productName,
+                    'measure' => $product?->measure ?? '件',
+                    'quantity' => $qty,
+                    'amount_cents' => $amountCents,
+                    'disposition' => $data['disposition'],
+                    'occurred_on' => $data['occurred_on'],
+                    'reason' => trim($data['reason']),
+                    'token' => $data['token'],
+                    'user_id' => $request->user()->id,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+
+                if ($product && $qty > 0 && $data['disposition'] === 'restock') {
+                    $moveToken = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(md5($data['token'].':restock'), 4));
+                    $unitCost = (int) (DB::table('stock_movements')->where('product_id', $product->id)->whereNotNull('unit_cost_cents')->latest('id')->value('unit_cost_cents') ?? 0);
+                    $hasLedger = DB::table('stock_movements')->where('product_id', $product->id)->exists();
+                    if ($hasLedger) {
+                        Inventory::record([
+                            'token' => $moveToken,
+                            'kind' => 'gain',
+                            'product_id' => $product->id,
+                            'quantity' => number_format($qty / 100, 2, '.', ''),
+                            'unit_cost' => number_format($unitCost / 100, 2, '.', ''),
+                            'note' => '客户退货回库 '.$number,
+                        ], $request->user()->id);
+                    }
+                } elseif ($product && $qty > 0 && $data['disposition'] === 'loss') {
+                    $hasLedger = DB::table('stock_movements')->where('product_id', $product->id)->exists();
+                    if ($hasLedger) {
+                        $moveToken = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(md5($data['token'].':loss'), 4));
+                        Inventory::record([
+                            'token' => $moveToken,
+                            'kind' => 'loss',
+                            'product_id' => $product->id,
+                            'quantity' => number_format($qty / 100, 2, '.', ''),
+                            'note' => '客户退货报损 '.$number,
+                        ], $request->user()->id);
+                    }
+                }
+
+                OperationLog::record($request->user()->id, '登记售后退货单', $number, [
+                    '客户' => $unit->name,
+                    '商品' => $productName,
+                    '金额（分）' => $amountCents,
+                    '处理方式' => self::DISPOSITIONS[$data['disposition']] ?? $data['disposition'],
+                    '原因' => trim($data['reason']),
+                ]);
+            }, 3);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            if (!DB::table('return_orders')->where('token', $data['token'])->exists()) {
+                throw $e;
+            }
+        }
+
+        return back()->with('message', '售后退货单已登记，已自动冲减客户应收账款。');
+    }
+
+    public function void(Request $request, int $id)
+    {
+        $data = $request->validate(['reason' => 'required|string|max:200']);
+        DB::transaction(function () use ($request, $id, $data) {
+            $row = DB::table('return_orders')->lockForUpdate()->find($id);
+            abort_unless($row, 404);
+            if ($row->voided_at) {
+                return;
+            }
+            DB::table('return_orders')->whereId($id)->update([
+                'voided_at' => now(),
+                'void_reason' => trim($data['reason']),
+                'updated_at' => now(),
+            ]);
+            if ($row->product_id && $row->quantity > 0 && in_array($row->disposition, ['restock', 'loss'], true)) {
+                $origToken = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(md5($row->token.':'.$row->disposition), 4));
+                $origMove = DB::table('stock_movements')->where('token', $origToken)->first();
+                if ($origMove) {
+                    $revToken = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(md5($row->token.':void'), 4));
+                    if (!DB::table('stock_movements')->where('token', $revToken)->exists()) {
+                        if ($row->disposition === 'restock') {
+                            Inventory::record([
+                                'token' => $revToken,
+                                'kind' => 'short',
+                                'product_id' => (int) $row->product_id,
+                                'quantity' => number_format($row->quantity / 100, 2, '.', ''),
+                                'note' => '作废退货回库冲回 '.$row->number,
+                            ], $request->user()->id);
+                        } else {
+                            $unitCost = (int) (DB::table('stock_movements')->where('product_id', $row->product_id)->whereNotNull('unit_cost_cents')->latest('id')->value('unit_cost_cents') ?? 0);
+                            Inventory::record([
+                                'token' => $revToken,
+                                'kind' => 'gain',
+                                'product_id' => (int) $row->product_id,
+                                'quantity' => number_format($row->quantity / 100, 2, '.', ''),
+                                'unit_cost' => number_format($unitCost / 100, 2, '.', ''),
+                                'note' => '作废退货报损冲回 '.$row->number,
+                            ], $request->user()->id);
+                        }
+                    }
+                }
+            }
+            OperationLog::record($request->user()->id, '作废售后退货单', $row->number, [
+                '原金额（分）' => $row->amount_cents,
+                '原因' => trim($data['reason']),
+            ]);
+        }, 3);
+
+        return back()->with('message', '售后退货单已作废。');
+    }
+}

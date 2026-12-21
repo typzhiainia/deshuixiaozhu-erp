@@ -49,6 +49,32 @@
         </div>
     </section>
 
+    @if(($pendingProofs ?? collect())->isNotEmpty())
+    <section class="panel">
+        <header class="panel-head-row">
+            <div><h2>待审核客户转账凭证（{{ $pendingProofs->count() }} 笔）</h2><p class="panel-sub">核对无误后点击「确认核销」，系统将自动生成正式收款记录。</p></div>
+        </header>
+        <div class="table-wrap"><table>
+            <thead><tr><th>提交时间</th><th>客户 / 对账单</th><th>申报金额</th><th>凭证</th><th>备注</th><th>操作</th></tr></thead>
+            <tbody>
+            @foreach($pendingProofs as $pf)
+                <tr>
+                    <td>{{ substr((string) $pf->created_at, 0, 16) }}</td>
+                    <td><strong>{{ $pf->unit_name }}</strong><br><small class="muted">{{ $pf->statement_name }}（{{ $pf->statement_period }}）</small></td>
+                    <td><strong>{{ Billing::show($pf->amount_cents) }}</strong></td>
+                    <td><a href="/payment-proofs/{{ $pf->id }}/download" target="_blank">查看水单</a></td>
+                    <td class="muted">{{ $pf->note ?: '—' }}</td>
+                    <td style="display:flex;gap:6px;flex-wrap:wrap">
+                        <form method="post" action="/admin/payment-proofs/{{ $pf->id }}/approve">@csrf<button class="primary">确认核销</button></form>
+                        <form method="post" action="/admin/payment-proofs/{{ $pf->id }}/reject">@csrf<input type="hidden" name="reason" value="凭证信息不符或未到账"><button class="row-action-btn is-danger">驳回</button></form>
+                    </td>
+                </tr>
+            @endforeach
+            </tbody>
+        </table></div>
+    </section>
+    @endif
+
     <section class="panel">
         <header class="panel-head-row">
             <div>

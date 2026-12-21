@@ -7,7 +7,7 @@ $grouped = $summary->groupBy('category');
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>仓库汇总分拣配货单 · {{ $day }} · {{ $brandName }}</title>
 <link rel="stylesheet" href="/assets/delivery-print.css?v=2" media="print">
-<script src="/assets/app.js?v=23" defer></script>
+<script src="/assets/app.js?v=24" defer></script>
 <style>
 body{font:15px/1.55 system-ui,-apple-system,sans-serif;margin:24px auto;max-width:1020px;padding:0 16px;color:#16241c}
 .print-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;background:#f3f8f5;border:1px solid #cce0d3;border-radius:10px;margin-bottom:20px}

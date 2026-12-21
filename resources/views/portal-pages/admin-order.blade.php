@@ -30,6 +30,18 @@ use App\Services\SystemSettings;
     <button class="button">刷新报价与收货点</button>
 </form>
 
+<section class="panel" style="margin-top:14px" data-text-parser data-endpoint="/admin/orders/parse-text">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div>
+            <h2 style="margin:0;font-size:16px">微信文本智能识单</h2>
+            <small class="muted">直接粘贴客户发来的采购文字（如：土豆10袋，大白菜 5箱），自动匹配商品并填入下方数量。</small>
+        </div>
+        <button type="button" class="button" data-parse-btn>一键识别并填入</button>
+    </div>
+    <textarea rows="2" placeholder="示例：&#10;土豆 10袋&#10;大白菜5箱，西红柿 2.5件" style="margin-top:8px;width:100%" data-parse-input></textarea>
+    <p class="muted" style="margin:6px 0 0;font-size:13px" data-parse-result hidden></p>
+</section>
+
 <form method="post" action="/admin/orders" class="panel" style="margin-top:14px" data-admin-order-form>
     @csrf
     <input type="hidden" name="token" value="{{ old('token', $token) }}">

@@ -120,6 +120,13 @@ class OrderController
         ]);
     }
 
+    public function parseOrderText(Request $request)
+    {
+        $data = $request->validate(['text' => 'required|string|max:5000']);
+        $products = DB::table('products')->where('active', true)->get(['id', 'sku', 'barcode', 'name', 'measure']);
+        return response()->json(\App\Services\OrderTextParser::parse($data['text'], $products));
+    }
+
     public function adminSubmit(Request $request)
     {
         $data = $request->validate([

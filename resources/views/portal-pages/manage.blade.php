@@ -197,6 +197,7 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
                     'discount' => Quantity::show($discountBp),
                     'credit_limit' => ((int) ($u->credit_limit_cents ?? 0)) > 0 ? number_format(((int) $u->credit_limit_cents) / 100, 2, '.', '') : '0',
                     'credit_days' => (int) ($u->credit_days ?? 0),
+                    'route_name' => $u->route_name ?? '',
                     'active' => ($buyer?->active ?? true) ? '1' : '0',
                     'address' => $u->address ?? '',
                 ], JSON_UNESCAPED_UNICODE);
@@ -389,6 +390,7 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
                 <label>客户价格折扣（%，100 为标准价，95 为 95 折）<input name="discount" type="number" min="1" max="200" step="0.01" value="100"></label>
                 <label>信用额度上限（元，0 为不限）<input name="credit_limit" type="number" min="0" max="9999999.99" step="0.01" value="0"></label>
                 <label>最大授信账期（天，0 为不限）<input name="credit_days" type="number" min="0" max="365" step="1" value="0"></label>
+                <label>配送路线 / 片区（选填）<input name="route_name" maxlength="60" placeholder="如：东线、南线、校园专线"></label>
                 <label>账号状态<select name="active"><option value="1">启用</option><option value="0">停用</option></select></label>
                 <label>收货地址<input name="address" required maxlength="220"></label>
                 <label><span data-pwd-label>初始密码</span><input type="password" name="account_password" minlength="10" maxlength="72" autocomplete="new-password" required></label>

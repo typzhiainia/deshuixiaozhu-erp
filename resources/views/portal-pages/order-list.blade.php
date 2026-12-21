@@ -207,6 +207,7 @@ $drivers = $drivers ?? collect();
             </nav>
             @if($page==='deliveries')
             <form id="delivery-print-selection" class="order-list-actions" method="get" action="/admin/deliveries/print" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <a class="button" href="/admin/deliveries/loading-sheet{{ $day ? '?day='.$day : '' }}" target="_blank">打印装车核对单</a>
                 @csrf
                 @if($role==='admin' && $drivers->isNotEmpty())
                     <select name="driver_id" aria-label="批量分配配送员" style="width:auto;min-width:130px;height:34px;min-height:34px;font-size:13px">

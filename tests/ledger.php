@@ -19,6 +19,7 @@ CREATE TABLE orders (id INTEGER, unit_id INTEGER, billing_entity_id INTEGER, del
 CREATE TABLE order_lines (order_id INTEGER, price_cents INTEGER, requested INTEGER, actual INTEGER);
 CREATE TABLE statements (id INTEGER, name TEXT, subject TEXT, period TEXT, snapshot TEXT, amount_cents INTEGER);
 CREATE TABLE receipts (id INTEGER, unit_id INTEGER, statement_id INTEGER, period TEXT, amount_cents INTEGER, write_off_cents INTEGER DEFAULT 0, voided_at TEXT, created_at TEXT, note TEXT);
+CREATE TABLE return_orders (id INTEGER, unit_id INTEGER, billing_entity_id INTEGER, occurred_on TEXT, amount_cents INTEGER, voided_at TEXT);
 INSERT INTO units VALUES (1,'甲'),(2,'乙');
 INSERT INTO billing_entities VALUES (1,'集团');
 INSERT INTO orders VALUES (1,1,NULL,'2026-12-01','delivered'),(2,1,1,'2026-12-31','delivered'),

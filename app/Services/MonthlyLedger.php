@@ -33,6 +33,18 @@ class MonthlyLedger
                 $rows[$key]['due'] += $amount;
             }
         }
+        $returns = DB::table('return_orders')
+            ->where('occurred_on', '>=', $start->toDateString())
+            ->where('occurred_on', '<', $start->copy()->addMonth()->toDateString())
+            ->whereNull('voided_at')
+            ->select('unit_id', 'billing_entity_id', 'amount_cents')
+            ->cursor();
+        foreach ($returns as $ret) {
+            $key = $ret->billing_entity_id ? 'entity-'.$ret->billing_entity_id : 'unit-'.$ret->unit_id;
+            if (isset($rows[$key])) {
+                $rows[$key]['due'] -= (int) $ret->amount_cents;
+            }
+        }
         $payments = DB::table('receipts as r')->leftJoin('statements as s','s.id','=','r.statement_id')
             ->where('r.period',$period)->whereNull('r.voided_at')
             ->select('s.subject','r.unit_id','r.amount_cents','r.write_off_cents')->cursor();

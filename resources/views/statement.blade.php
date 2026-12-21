@@ -99,6 +99,13 @@
 <label>抹零（元，可选）<input name="write_off" type="number" step="0.01" min="0" placeholder="0.00"></label>
 <label>备注<input name="note" maxlength="200"></label><button class="primary">登记到账</button>
 </form>
+@elseif(auth()->user()?->role === 'unit_finance' && $statement)
+<form method="post" action="/invoices/statements/{{ $statement->id }}/proof" enctype="multipart/form-data" class="filter" style="margin-top:10px">@csrf
+    <label>转账金额（元）<input name="amount" type="number" step="0.01" min="0.01" value="{{ number_format(max(0, $amount - $paid) / 100, 2, '.', '') }}" required></label>
+    <label>转账水单照片<input name="proof" type="file" accept="image/jpeg,image/png,image/webp" required></label>
+    <label>备注<input name="note" maxlength="200" placeholder="如：对公尾号8888"></label>
+    <button class="primary">上传转账凭证</button>
+</form>
 @endif
 @foreach($receipts as $receipt)
 <div>{{ $receipt->created_at }} · {{ \App\Services\Billing::show($receipt->amount_cents) }}@if(($receipt->write_off_cents ?? 0) > 0)（抹零 {{ \App\Services\Billing::show($receipt->write_off_cents) }}）@endif · {{ $receipt->note }}

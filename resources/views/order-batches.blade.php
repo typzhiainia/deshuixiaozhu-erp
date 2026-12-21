@@ -6,7 +6,7 @@
         @forelse($batches as $batch)
             <tr><td>{{ $lines->firstWhere('id',$batch->order_line_id)->name }}</td><td>{{ $batch->lot }}</td>
             <td>{{ \App\Services\Quantity::show($batch->quantity) }}</td><td>{{ $batch->expires_on ?: '长期 / 不限' }}</td>
-            <td>@if($batch->document_path)<a href="/admin/supplier/batches/{{ $batch->id }}/document">下载</a>@else—@endif</td>
+            <td>@if($batch->document_path)<a href="/admin/supplier/batches/{{ $batch->id }}/document">下载</a> · @endif<a href="/admin/supplier/batches/{{ $batch->id }}/label" target="_blank">标签</a> · <a href="/trace/{{ urlencode($batch->lot) }}" target="_blank">溯源</a></td>
             <td>@if($deliverable)
                 <form method="post" action="/admin/orders/{{ $order->id }}/batches/{{ $batch->id }}/remove" class="filter">@csrf
                     <input name="reason" required maxlength="200" placeholder="撤销原因" aria-label="撤销原因"><button class="danger">撤销批次</button>

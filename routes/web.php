@@ -17,6 +17,19 @@ use App\Http\Controllers\UpstreamSupplierController;
 use Illuminate\Support\Facades\Route;
 Route::get('/brand-assets/{file}',[SetupController::class,'brandAsset'])
     ->where('file','[a-f0-9-]{36}\.(?:jpg|jpeg|png|webp)');
+Route::get('/trace/{lot}',[\App\Http\Controllers\TraceController::class,'publicTrace']);
+Route::prefix('api/v1')->middleware('throttle:60,1')->group(function () {
+    Route::get('/products',[\App\Http\Controllers\ApiController::class,'products']);
+    Route::get('/units',[\App\Http\Controllers\ApiController::class,'units']);
+    Route::get('/suppliers',[\App\Http\Controllers\ApiController::class,'suppliers']);
+    Route::get('/orders',[\App\Http\Controllers\ApiController::class,'orders']);
+    Route::get('/orders/{id}',[\App\Http\Controllers\ApiController::class,'orderDetail'])->whereNumber('id');
+    Route::post('/orders',[\App\Http\Controllers\ApiController::class,'createOrder']);
+    Route::get('/stock',[\App\Http\Controllers\ApiController::class,'stock']);
+    Route::get('/statements',[\App\Http\Controllers\ApiController::class,'statements']);
+    Route::get('/returns',[\App\Http\Controllers\ApiController::class,'returns']);
+    Route::get('/containers',[\App\Http\Controllers\ApiController::class,'containers']);
+});
 Route::get('/login',[SessionController::class,'login'])->name('login')->middleware('guest');
 Route::post('/login',[SessionController::class,'authenticate'])->middleware(['guest','throttle:login']);
 Route::post('/logout',[SessionController::class,'logout'])->middleware('auth');
@@ -45,6 +58,8 @@ Route::middleware(['auth','role:admin,buyer,driver,finance'])->group(function ()
 Route::middleware(['auth','role:admin,finance,unit_finance'])->group(function () {
     Route::get('/invoices',[InvoiceController::class,'invoices']);
     Route::get('/invoices/statements/{id}/download',[InvoiceController::class,'downloadStatement'])->whereNumber('id');
+    Route::post('/invoices/statements/{id}/proof',[\App\Http\Controllers\PaymentProofController::class,'submit'])->whereNumber('id');
+    Route::get('/payment-proofs/{id}/download',[\App\Http\Controllers\PaymentProofController::class,'download'])->whereNumber('id');
     Route::get('/invoices/{id}/download',[InvoiceController::class,'download'])->whereNumber('id');
 });
 Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
@@ -85,7 +100,14 @@ Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
     Route::post('/products/import',[SetupController::class,'importProducts']);
     Route::post('/staff',[StaffController::class,'save']);
     Route::get('/orders/new',[OrderController::class,'adminCreate']);
+    Route::post('/orders/parse-text',[OrderController::class,'parseOrderText']);
     Route::post('/orders',[OrderController::class,'adminSubmit']);
+    Route::get('/api-tokens',[\App\Http\Controllers\ApiController::class,'tokens']);
+    Route::post('/api-tokens',[\App\Http\Controllers\ApiController::class,'createToken']);
+    Route::post('/api-tokens/{id}/revoke',[\App\Http\Controllers\ApiController::class,'revokeToken'])->whereNumber('id');
+    Route::get('/certificates',[\App\Http\Controllers\TraceController::class,'certificates']);
+    Route::post('/certificates',[\App\Http\Controllers\TraceController::class,'storeCertificate']);
+    Route::get('/certificates/{id}/download',[\App\Http\Controllers\TraceController::class,'downloadCertificate'])->whereNumber('id');
     Route::post('/orders/{id}/cancel',[OrderController::class,'adminCancel'])->whereNumber('id');
     Route::post('/orders/{id}/driver',[StaffController::class,'assign'])->whereNumber('id');
     Route::post('/deliveries/batch-driver',[StaffController::class,'batchAssign']);
@@ -98,6 +120,8 @@ Route::middleware(['auth','role:admin,driver'])->prefix('admin')->group(function
     Route::get('/deliveries',[FulfillmentController::class,'index']);
     Route::post('/deliveries/batch-dispatch',[FulfillmentController::class,'batchDispatch']);
     Route::get('/deliveries/print',[DeliveryPrintController::class,'preview']);
+    Route::get('/deliveries/loading-sheet',[ProcurementReportController::class,'loadingSheet']);
+    Route::get('/supplier/batches/{id}/label',[\App\Http\Controllers\TraceController::class,'label'])->whereNumber('id');
     Route::post('/deliveries/print/confirm',[DeliveryPrintController::class,'confirm']);
     Route::post('/orders/{id}/dispatch',[FulfillmentController::class,'dispatch'])->whereNumber('id');
     Route::get('/supplier/batches/{id}/document',[Supplier::class,'document'])->whereNumber('id');
@@ -117,6 +141,11 @@ Route::middleware(['auth','role:admin,finance'])->prefix('admin')->group(functio
     Route::post('/expenses',[\App\Http\Controllers\FinanceController::class,'storeExpense']);
     Route::post('/expenses/{id}/void',[\App\Http\Controllers\FinanceController::class,'voidExpense'])->whereNumber('id');
     Route::get('/accounts',[Accounts::class,'index']);
+    Route::post('/payment-proofs/{id}/approve',[\App\Http\Controllers\PaymentProofController::class,'approve'])->whereNumber('id');
+    Route::post('/payment-proofs/{id}/reject',[\App\Http\Controllers\PaymentProofController::class,'reject'])->whereNumber('id');
+    Route::get('/returns',[\App\Http\Controllers\ReturnOrderController::class,'index']);
+    Route::post('/returns',[\App\Http\Controllers\ReturnOrderController::class,'store']);
+    Route::post('/returns/{id}/void',[\App\Http\Controllers\ReturnOrderController::class,'void'])->whereNumber('id');
     Route::post('/receipts/{id}/void',[Accounts::class,'voidReceipt'])->whereNumber('id');
     Route::post('/statements/{subject}/confirm',[Statements::class,'confirm'])->where('subject','(?:unit|entity)-[0-9]+');
     Route::post('/statements/{id}/reopen',[Statements::class,'reopen'])->whereNumber('id');

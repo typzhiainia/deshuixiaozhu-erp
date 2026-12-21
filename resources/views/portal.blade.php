@@ -7,7 +7,7 @@ $canSeePrices = $user?->canSeePrices();
 $canReadInvoices = $user?->canReadInvoices();
 $roleLabel = \App\Models\User::STAFF_ROLES[$role] ?? ($admin?'管理员端':'单位采购端');
 $status=['submitted'=>'已下单','delivered'=>'已完成','cancelled'=>'已撤单','dispatching'=>'配送中'];
-$titles=['containers'=>'周转筐借还','updates'=>'版本更新','inventory'=>'进销存','management'=>'经营驾驶舱','finance'=>'应付及费用','admin-order'=>'代客下单','dashboard'=>'工作台','login'=>'账号登录','catalog'=>'商品采购','plans'=>'采购计划','deliveries'=>'配送管理','upstream'=>'供应商管理','statistics'=>'采购统计','orders'=>'订单管理','detail'=>'订货详情','summary'=>'采购汇总','manage'=>'基础设置','accounts'=>'对账结算','supplier'=>'合同与追溯','statement'=>'月度对账单','invoices'=>$admin?'发票管理':'我的发票'];
+$titles=['returns'=>'售后退货','certificates'=>'供应商资质','api-tokens'=>'开放API','containers'=>'周转筐借还','updates'=>'版本更新','inventory'=>'进销存','management'=>'经营驾驶舱','finance'=>'应付及费用','admin-order'=>'代客下单','dashboard'=>'工作台','login'=>'账号登录','catalog'=>'商品采购','plans'=>'采购计划','deliveries'=>'配送管理','upstream'=>'供应商管理','statistics'=>'采购统计','orders'=>'订单管理','detail'=>'订货详情','summary'=>'采购汇总','manage'=>'基础设置','accounts'=>'对账结算','supplier'=>'合同与追溯','statement'=>'月度对账单','invoices'=>$admin?'发票管理':'我的发票'];
 $navIcons=[
 '版本更新'=>'<path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6M12 16V8m-3 3 3-3 3 3"/>',
 '经营驾驶舱'=>'<path d="M4 18V8"/><path d="M9 18V5"/><path d="M14 18v-7"/><path d="M19 18v-4"/><path d="M2 18h20"/>',
@@ -37,9 +37,9 @@ $chevron='<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="curre
 $navGroups=$admin
     ? [
         ['label'=>'概览','items'=>[['/admin/dashboard','工作台'],['/admin/management','经营驾驶舱']]],
-        ['label'=>'采购与履约','items'=>[['/admin/summary','采购汇总'],['/admin/inventory','进销存'],['/admin/deliveries','配送管理'],['/admin/containers','周转筐借还'],['/admin/supplier','合同与追溯']]],
+        ['label'=>'采购与履约','items'=>[['/admin/summary','采购汇总'],['/admin/inventory','进销存'],['/admin/deliveries','配送管理'],['/admin/containers','周转筐借还'],['/admin/returns','售后退货'],['/admin/supplier','合同与追溯']]],
         ['label'=>'结算中心','items'=>[['/invoices','发票管理'],['/admin/accounts','对账结算'],['/admin/finance','应付及费用']]],
-        ['label'=>'资源管理','items'=>[['/admin/upstream-suppliers','供应商管理'],['/admin/manage','基础设置'],['/admin/updates','版本更新']]],
+        ['label'=>'资源管理','items'=>[['/admin/upstream-suppliers','供应商管理'],['/admin/certificates','供应商资质'],['/admin/api-tokens','开放API'],['/admin/manage','基础设置'],['/admin/updates','版本更新']]],
         ['label'=>'数据分析','items'=>[['/admin/statistics','采购统计']]],
     ]
     : [
@@ -72,7 +72,7 @@ $brandTheme = $workspace['brand']['theme'] ?? 'emerald';
 $buildInfo = $page !== 'login' ? \App\Http\Controllers\UpdateController::currentBuildInfo() : ['version' => '', 'build' => ''];
 @endphp
 <!doctype html>
-<html lang="zh-CN" data-theme="{{ $brandTheme }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ $titles[$page] }} · {{ $brandName }}</title><link rel="icon" href="{{ $brandLogo ?: '/assets/favicon.svg' }}"@if(!$brandLogo) type="image/svg+xml"@endif><link rel="stylesheet" href="/assets/app.css?v=35"><script src="/assets/app.js?v=23" defer></script><script>(function(){try{if(localStorage.getItem('erp_color_scheme')==='dark')document.documentElement.dataset.colorScheme='dark';}catch(e){}})();</script></head>
+<html lang="zh-CN" data-theme="{{ $brandTheme }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf-token" content="{{ csrf_token() }}"><title>{{ $titles[$page] }} · {{ $brandName }}</title><link rel="icon" href="{{ $brandLogo ?: '/assets/favicon.svg' }}"@if(!$brandLogo) type="image/svg+xml"@endif><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#0b7a3c"><link rel="stylesheet" href="/assets/app.css?v=35"><script src="/assets/app.js?v=24" defer></script><script>(function(){try{if(localStorage.getItem('erp_color_scheme')==='dark')document.documentElement.dataset.colorScheme='dark';}catch(e){}})();</script></head>
 <body class="{{ $page==='login'?'login-page':($admin?'admin-page':'buyer-page') }}{{ $page==='catalog'?' catalog-page':'' }}"@if($page!=='login') data-app-version="{{ $buildInfo['version'] }}" data-app-build="{{ $buildInfo['build'] }}"@endif>
 @if($page==='login')
 @include('portal-pages.login')
@@ -218,6 +218,12 @@ $buildInfo = $page !== 'login' ? \App\Http\Controllers\UpdateController::current
 @include('inventory')
 @elseif($page==='containers')
 @include('containers')
+@elseif($page==='returns')
+@include('returns')
+@elseif($page==='certificates')
+@include('certificates')
+@elseif($page==='api-tokens')
+@include('api-tokens')
 @elseif($page==='management')
 @include('portal-pages.management')
 @elseif($page==='finance')

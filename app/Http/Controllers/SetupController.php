@@ -634,6 +634,7 @@ class SetupController
             'discount' => 'nullable|numeric|min:1|max:200|decimal:0,2',
             'credit_limit' => 'nullable|numeric|min:0|max:9999999.99|decimal:0,2',
             'credit_days' => 'nullable|integer|min:0|max:365',
+            'route_name' => 'nullable|string|max:60',
             'username' => ['required', 'alpha_dash:ascii', 'max:60', Rule::unique('users')->ignore($buyer?->id)],
             'account_password' => [$buyer ? 'nullable' : 'required', 'string', 'min:10', function ($attribute, $value, $fail) {
                 if (strlen($value) > 72) $fail('密码最多 72 字节。');
@@ -651,7 +652,7 @@ class SetupController
         DB::transaction(function () use ($request, $data, $discountBp, $creditLimitCents, $creditDays, $buyer, $id) {
             $existingUnit = $id ? DB::table('units')->lockForUpdate()->find($id) : null;
             $values = collect($data)->only(['name', 'contact', 'phone', 'address'])->all()
-                + ['discount_bp' => $discountBp, 'credit_limit_cents' => $creditLimitCents, 'credit_days' => $creditDays, 'updated_at' => now()];
+                + ['discount_bp' => $discountBp, 'credit_limit_cents' => $creditLimitCents, 'credit_days' => $creditDays, 'route_name' => trim((string) ($data['route_name'] ?? '')), 'updated_at' => now()];
             if ($id) DB::table('units')->whereId($id)->update($values);
             $unit = $id ?: DB::table('units')->insertGetId($values + ['created_at' => now()]);
             $account = ['username' => $data['username'], 'name' => $data['name'], 'role' => 'buyer', 'active' => $data['active'], 'unit_id' => $unit];

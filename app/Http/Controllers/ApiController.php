@@ -1,0 +1,306 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\OperationLog;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+class ApiController
+{
+    public function tokens(Request $request)
+    {
+        $tokens = DB::table('api_tokens as t')
+            ->join('users as u', 'u.id', '=', 't.user_id')
+            ->select('t.*', 'u.name as actor')
+            ->latest('t.id')
+            ->get();
+
+        return view('portal', [
+            'page' => 'api-tokens',
+            'tokens' => $tokens,
+            'newPlainToken' => session('new_api_token'),
+        ]);
+    }
+
+    public function createToken(Request $request)
+    {
+        $data = $request->validate(['name' => 'required|string|max:80']);
+        $plain = 'dsk_'.Str::random(40);
+        $hash = hash('sha256', $plain);
+        $prefix = substr($plain, 0, 12);
+
+        $id = DB::table('api_tokens')->insertGetId([
+            'name' => trim($data['name']),
+            'token_hash' => $hash,
+            'prefix' => $prefix,
+            'user_id' => $request->user()->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        OperationLog::record($request->user()->id, '创建开放 API Token', 'Token #'.$id, ['名称' => trim($data['name']), '前缀' => $prefix]);
+
+        return redirect('/admin/api-tokens')
+            ->with('new_api_token', $plain)
+            ->with('message', 'API Token 已创建，请立即复制保存（仅展示一次）。');
+    }
+
+    public function revokeToken(Request $request, int $id)
+    {
+        DB::table('api_tokens')->whereId($id)->whereNull('revoked_at')->update([
+            'revoked_at' => now(),
+            'updated_at' => now(),
+        ]);
+        OperationLog::record($request->user()->id, '吊销开放 API Token', 'Token #'.$id, []);
+        return back()->with('message', 'API Token 已吊销。');
+    }
+
+    private function authorizeBearer(Request $request): ?object
+    {
+        $auth = (string) $request->header('Authorization', '');
+        if (!str_starts_with($auth, 'Bearer ')) {
+            return null;
+        }
+        $plain = trim(substr($auth, 7));
+        if ($plain === '') {
+            return null;
+        }
+        $row = DB::table('api_tokens')
+            ->where('token_hash', hash('sha256', $plain))
+            ->whereNull('revoked_at')
+            ->first();
+        if (!$row) {
+            return null;
+        }
+        DB::table('api_tokens')->whereId($row->id)->update(['last_used_at' => now()]);
+        return $row;
+    }
+
+    public function products(Request $request)
+    {
+        if (!$this->authorizeBearer($request)) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        $q = trim((string) $request->query('q', ''));
+        $items = DB::table('products')
+            ->where('active', true)
+            ->when($q !== '', fn ($query) => $query->where(function ($sub) use ($q) {
+                $term = '%'.$q.'%';
+                $sub->whereLike('name', $term)->orWhereLike('sku', $term)->orWhereLike('barcode', $term);
+            }))
+            ->orderBy('id')
+            ->limit(500)
+            ->get(['id', 'sku', 'barcode', 'name', 'category', 'spec', 'measure', 'price_cents', 'tax_rate_bp', 'safety_stock', 'default_supplier_id']);
+
+        return response()->json(['data' => $items]);
+    }
+
+    public function units(Request $request)
+    {
+        if (!$this->authorizeBearer($request)) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        $items = DB::table('units')
+            ->orderBy('id')
+            ->limit(500)
+            ->get(['id', 'name', 'contact', 'phone', 'address', 'route_name', 'discount_bp', 'credit_limit_cents', 'credit_days', 'billing_entity_id']);
+
+        return response()->json(['data' => $items]);
+    }
+
+    public function suppliers(Request $request)
+    {
+        if (!$this->authorizeBearer($request)) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        $items = DB::table('upstream_suppliers')
+            ->orderBy('id')
+            ->limit(500)
+            ->get(['id', 'name', 'category', 'contact', 'phone', 'active']);
+
+        return response()->json(['data' => $items]);
+    }
+
+    public function orders(Request $request)
+    {
+        if (!$this->authorizeBearer($request)) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        $day = $request->query('day');
+        $status = $request->query('status');
+        $unitId = $request->query('unit_id');
+        $items = DB::table('orders')
+            ->when(is_string($day) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $day), fn ($q) => $q->where('delivery_date', $day))
+            ->when(is_string($status) && in_array($status, ['submitted', 'delivered', 'cancelled'], true), fn ($q) => $q->where('status', $status))
+            ->when(is_numeric($unitId), fn ($q) => $q->where('unit_id', (int) $unitId))
+            ->latest('id')
+            ->limit(200)
+            ->get(['id', 'number', 'unit_id', 'unit_name', 'delivery_date', 'status', 'dispatched_at', 'delivered_at', 'fulfillment_method', 'carrier', 'tracking_number']);
+
+        return response()->json(['data' => $items]);
+    }
+
+    public function orderDetail(Request $request, int $id)
+    {
+        if (!$this->authorizeBearer($request)) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        $order = DB::table('orders')->find($id);
+        if (!$order) {
+            return response()->json(['error' => 'Not Found'], 404);
+        }
+        $lines = DB::table('order_lines')
+            ->where('order_id', $id)
+            ->orderBy('id')
+            ->get(['id', 'product_id', 'sku', 'name', 'spec', 'measure', 'requested', 'actual', 'price_cents', 'tax_rate_bp', 'shortage_action']);
+
+        return response()->json(['data' => ['order' => $order, 'lines' => $lines]]);
+    }
+
+    public function createOrder(Request $request)
+    {
+        $tokenRow = $this->authorizeBearer($request);
+        if (!$tokenRow) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        $data = $request->validate([
+            'unit_id' => 'required|integer|exists:units,id',
+            'delivery_date' => 'required|date_format:Y-m-d',
+            'token' => 'required|uuid',
+            'note' => 'nullable|string|max:500',
+            'items' => 'required|array|min:1|max:200',
+            'items.*.product_id' => 'required|integer|exists:products,id',
+            'items.*.quantity' => 'required|numeric|min:0.01|max:999999.99',
+        ]);
+
+        $prior = DB::table('orders')->where(['unit_id' => $data['unit_id'], 'submit_token' => $data['token']])->first();
+        if ($prior) {
+            return response()->json(['data' => $prior, 'duplicate' => true]);
+        }
+
+        $unit = DB::table('units')->find($data['unit_id']);
+        $discountBp = (int) ($unit->discount_bp ?? 10000);
+        $contracts = \App\Services\Pricing::contractsForUnit((int) $unit->id, $data['delivery_date']);
+        $productIds = array_map(fn ($i) => (int) $i['product_id'], $data['items']);
+        $products = DB::table('products')->whereIn('id', $productIds)->where('active', true)->get()->keyBy('id');
+
+        $orderId = DB::transaction(function () use ($tokenRow, $unit, $data, $discountBp, $contracts, $products) {
+            $number = 'API-'.str_replace('-', '', $data['delivery_date']).'-'.strtoupper(Str::random(4));
+            $id = DB::table('orders')->insertGetId([
+                'number' => $number,
+                'unit_id' => $unit->id,
+                'unit_name' => $unit->name,
+                'billing_entity_id' => $unit->billing_entity_id,
+                'user_id' => $tokenRow->user_id,
+                'delivery_date' => $data['delivery_date'],
+                'cutoff_at' => \Illuminate\Support\Carbon::parse($data['delivery_date'])->endOfDay(),
+                'contact' => $unit->contact ?? '',
+                'phone' => $unit->phone ?? '',
+                'address' => $unit->address ?? '',
+                'status' => 'submitted',
+                'submit_token' => $data['token'],
+                'note' => trim((string) ($data['note'] ?? '')),
+                'version' => 1,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            foreach ($data['items'] as $item) {
+                $p = $products->get((int) $item['product_id']);
+                if (!$p) {
+                    continue;
+                }
+                $contractPrice = $contracts->has($p->id) ? (int) $contracts->get($p->id)->price_cents : null;
+                $priceCents = \App\Services\Pricing::resolve($p->price_cents === null ? null : (int) $p->price_cents, $contractPrice, $discountBp);
+                DB::table('order_lines')->insert([
+                    'order_id' => $id,
+                    'product_id' => $p->id,
+                    'sku' => $p->sku ?? null,
+                    'name' => $p->name,
+                    'spec' => $p->spec,
+                    'measure' => $p->measure,
+                    'requested' => \App\Services\Quantity::parse((string) $item['quantity']),
+                    'actual' => null,
+                    'price_cents' => $priceCents,
+                    'tax_rate_bp' => (int) ($p->tax_rate_bp ?? 0),
+                    'trace_required' => (bool) ($p->trace_required ?? false),
+                ]);
+            }
+            OperationLog::record($tokenRow->user_id, 'API创建订单', $number, ['Token' => $tokenRow->name, '客户' => $unit->name]);
+            return $id;
+        }, 3);
+
+        return response()->json(['data' => DB::table('orders')->find($orderId)], 201);
+    }
+
+    public function stock(Request $request)
+    {
+        if (!$this->authorizeBearer($request)) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        $latest = DB::table('stock_movements')->selectRaw('MAX(id)')->groupBy('product_id');
+        $items = DB::table('stock_movements as m')
+            ->join('products as p', 'p.id', '=', 'm.product_id')
+            ->whereIn('m.id', $latest)
+            ->orderBy('p.id')
+            ->get(['m.product_id', 'p.sku', 'p.name', 'p.measure', 'm.balance', 'm.balance_cents', 'm.created_at as updated_at']);
+
+        return response()->json(['data' => $items]);
+    }
+
+    public function statements(Request $request)
+    {
+        if (!$this->authorizeBearer($request)) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        $period = $request->query('period');
+        $items = DB::table('statements')
+            ->when(is_string($period) && preg_match('/^\d{4}-\d{2}$/', $period), fn ($q) => $q->where('period', $period))
+            ->latest('id')
+            ->limit(200)
+            ->get(['id', 'subject', 'period', 'name', 'amount_cents', 'invoice_number', 'invoice_amount_cents', 'created_at']);
+
+        return response()->json(['data' => $items]);
+    }
+
+    public function returns(Request $request)
+    {
+        if (!$this->authorizeBearer($request)) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        $month = $request->query('month');
+        $items = DB::table('return_orders')
+            ->when(is_string($month) && preg_match('/^\d{4}-\d{2}$/', $month), function ($q) use ($month) {
+                $start = \Illuminate\Support\Carbon::createFromFormat('!Y-m', $month);
+                $q->where('occurred_on', '>=', $start->toDateString())->where('occurred_on', '<', $start->copy()->addMonth()->toDateString());
+            })
+            ->latest('id')
+            ->limit(200)
+            ->get(['id', 'number', 'unit_id', 'order_id', 'product_id', 'product_name', 'quantity', 'amount_cents', 'disposition', 'occurred_on', 'reason', 'voided_at']);
+
+        return response()->json(['data' => $items]);
+    }
+
+    public function containers(Request $request)
+    {
+        if (!$this->authorizeBearer($request)) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        $items = DB::table('container_movements as m')
+            ->join('units as u', 'u.id', '=', 'm.unit_id')
+            ->groupBy('m.unit_id', 'u.name', 'm.container_name')
+            ->selectRaw("
+                m.unit_id,
+                u.name as unit_name,
+                m.container_name,
+                SUM(CASE WHEN m.kind = 'lend' THEN m.quantity ELSE 0 END) as lent,
+                SUM(CASE WHEN m.kind = 'return' THEN m.quantity ELSE 0 END) as returned,
+                SUM(CASE WHEN m.kind = 'lend' THEN m.quantity ELSE -m.quantity END) as outstanding
+            ")
+            ->orderByDesc('outstanding')
+            ->get();
+
+        return response()->json(['data' => $items]);
+    }
+}

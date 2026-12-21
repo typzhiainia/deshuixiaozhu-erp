@@ -14,7 +14,78 @@ class ManagementController
         $period = $data['period'] ?? now()->format('Y-m');
         $report = BusinessAnalytics::report($period);
 
-        return view('portal', $report + ['period' => $period, 'page' => 'management']);
+        $cutoff14 = today()->subDays(14)->toDateString();
+        $cutoff30 = today()->subDays(30)->toDateString();
+        $lastOrderByUnit = \Illuminate\Support\Facades\DB::table('orders')
+            ->where('status', '!=', 'cancelled')
+            ->groupBy('unit_id')
+            ->selectRaw('unit_id, MAX(delivery_date) as last_date')
+            ->pluck('last_date', 'unit_id');
+        $sleepingCustomers = \Illuminate\Support\Facades\DB::table('units')
+            ->orderBy('name')
+            ->get(['id', 'name', 'contact', 'phone'])
+            ->map(function ($u) use ($lastOrderByUnit) {
+                $u->last_date = $lastOrderByUnit[$u->id] ?? null;
+                $u->idle_days = $u->last_date
+                    ? max(0, (int) \Illuminate\Support\Carbon::parse($u->last_date)->diffInDays(today(), false))
+                    : null;
+                return $u;
+            })
+            ->filter(fn ($u) => $u->last_date === null || $u->last_date < $cutoff14)
+            ->values();
+
+        $latestStockIds = \Illuminate\Support\Facades\DB::table('stock_movements')->selectRaw('MAX(id)')->groupBy('product_id');
+        $latestStocks = \Illuminate\Support\Facades\DB::table('stock_movements')->whereIn('id', $latestStockIds)->get()->keyBy('product_id');
+        $recentSalesPids = \Illuminate\Support\Facades\DB::table('stock_movements')
+            ->where('kind', 'sale')
+            ->where('created_at', '>=', now()->subDays(30))
+            ->distinct()
+            ->pluck('product_id')
+            ->flip();
+        $slowStock = \Illuminate\Support\Facades\DB::table('products')
+            ->where('active', true)
+            ->orderBy('name')
+            ->get(['id', 'name', 'spec', 'measure'])
+            ->filter(function ($p) use ($latestStocks, $recentSalesPids) {
+                $row = $latestStocks->get($p->id);
+                return $row && (int) $row->balance > 0 && !$recentSalesPids->has($p->id);
+            })
+            ->map(function ($p) use ($latestStocks) {
+                $row = $latestStocks->get($p->id);
+                $p->balance = (int) $row->balance;
+                $p->balance_cents = (int) $row->balance_cents;
+                return $p;
+            })
+            ->values();
+
+        $priceSpikes = [];
+        $purchaseRows = \Illuminate\Support\Facades\DB::table('stock_movements as m')
+            ->join('products as p', 'p.id', '=', 'm.product_id')
+            ->where('m.kind', 'purchase')
+            ->whereNotNull('m.unit_cost_cents')
+            ->where('m.unit_cost_cents', '>', 0)
+            ->where('m.created_at', '>=', now()->subDays(90))
+            ->orderByDesc('m.id')
+            ->select('m.product_id', 'm.unit_cost_cents', 'm.created_at', 'p.name', 'p.measure')
+            ->get()
+            ->groupBy('product_id');
+        foreach ($purchaseRows as $pid => $rows) {
+            if ($rows->count() < 2) continue;
+            $latest = (int) $rows->first()->unit_cost_cents;
+            $priorAvg = (int) round($rows->slice(1)->avg('unit_cost_cents'));
+            if ($priorAvg > 0 && $latest > $priorAvg * 1.2) {
+                $priceSpikes[] = [
+                    'name' => $rows->first()->name,
+                    'measure' => $rows->first()->measure,
+                    'latest_cents' => $latest,
+                    'avg_cents' => $priorAvg,
+                    'pct' => (int) round(($latest - $priorAvg) * 100 / $priorAvg),
+                    'date' => substr((string) $rows->first()->created_at, 0, 10),
+                ];
+            }
+        }
+
+        return view('portal', $report + compact('sleepingCustomers', 'slowStock', 'priceSpikes') + ['period' => $period, 'page' => 'management']);
     }
 
     public function export(Request $request)

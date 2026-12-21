@@ -185,4 +185,42 @@ use App\Services\Quantity;
             </tbody>
         </table></div>
     </section>
+
+    <section class="panel">
+        <header class="panel-head-row">
+            <div><h2>经营风控雷达（沉睡客户 / 滞销库存 / 进价暴涨）</h2><p class="panel-sub">自动识别超 14 天未下单客户、近 30 天零出库正库存商品及进价涨幅超 20% 的商品。</p></div>
+        </header>
+        <div class="table-wrap"><table>
+            <thead><tr><th>预警类型</th><th>对象 / 商品</th><th>关键指标</th><th>建议动作</th></tr></thead>
+            <tbody>
+            @foreach($sleepingCustomers ?? [] as $sc)
+                <tr>
+                    <td><span class="tag submitted">沉睡客户</span></td>
+                    <td><strong>{{ $sc->name }}</strong><br><small class="muted">{{ $sc->contact }} {{ $sc->phone }}</small></td>
+                    <td>{{ $sc->last_date ? "上次下单 {$sc->last_date}（已 {$sc->idle_days} 天）" : '暂无历史下单' }}</td>
+                    <td class="muted">电话/微信回访激活</td>
+                </tr>
+            @endforeach
+            @foreach($slowStock ?? [] as $ss)
+                <tr>
+                    <td><span class="tag neutral">滞销库存</span></td>
+                    <td><strong>{{ $ss->name }}</strong> <small class="muted">{{ $ss->spec }}</small></td>
+                    <td>结存 {{ Quantity::show($ss->balance) }} {{ $ss->measure }} · 货值 {{ Billing::show($ss->balance_cents) }}</td>
+                    <td class="muted">促销清仓或控采</td>
+                </tr>
+            @endforeach
+            @foreach($priceSpikes ?? [] as $ps)
+                <tr>
+                    <td><span class="tag cancelled">进价暴涨</span></td>
+                    <td><strong>{{ $ps['name'] }}</strong> <small class="muted">{{ $ps['date'] }}</small></td>
+                    <td class="biz-alert">{{ Billing::show($ps['latest_cents']) }}/{{ $ps['measure'] }}（较均价 {{ Billing::show($ps['avg_cents']) }} +{{ $ps['pct'] }}%）</td>
+                    <td class="muted">核查供应商报价或调售价</td>
+                </tr>
+            @endforeach
+            @if(empty($sleepingCustomers?->count()) && empty($slowStock?->count()) && empty($priceSpikes))
+                <tr><td colspan="4" class="empty">当前未检测到沉睡客户、滞销库存或进价暴涨异常。</td></tr>
+            @endif
+            </tbody>
+        </table></div>
+    </section>
 </div>

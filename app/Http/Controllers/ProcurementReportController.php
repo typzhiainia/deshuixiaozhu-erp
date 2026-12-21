@@ -74,6 +74,36 @@ class ProcurementReportController
         return view('picklist-print', compact('day', 'orders', 'summary'));
     }
 
+    public function loadingSheet(Request $request)
+    {
+        $request->validate(['day' => 'nullable|date_format:Y-m-d', 'route' => 'nullable|string|max:60']);
+        $day = $request->query('day') ?: Schedule::firstDay();
+        $route = trim((string) ($request->query('route') ?? ''));
+
+        $orders = DB::table('orders as o')
+            ->join('units as u', 'u.id', '=', 'o.unit_id')
+            ->leftJoin('users as d', 'd.id', '=', 'o.assigned_driver_id')
+            ->where('o.delivery_date', $day)
+            ->where('o.status', 'submitted')
+            ->when($route !== '', fn ($q) => $q->where('u.route_name', $route))
+            ->select('o.*', 'u.route_name', 'd.name as driver_name')
+            ->orderByRaw("CASE WHEN u.route_name = '' THEN '~~~~' ELSE u.route_name END")
+            ->orderBy('o.unit_name')
+            ->orderBy('o.id')
+            ->get();
+
+        $lines = DB::table('order_lines')
+            ->whereIn('order_id', $orders->pluck('id'))
+            ->where('requested', '>', 0)
+            ->orderBy('name')
+            ->get()
+            ->groupBy('order_id');
+
+        $routes = DB::table('units')->where('route_name', '!=', '')->distinct()->orderBy('route_name')->pluck('route_name');
+
+        return view('loading-sheet-print', compact('day', 'route', 'orders', 'lines', 'routes'));
+    }
+
     public function export(Request $request)
     {
         [$day, $orders, $summary, $lines, $replenish] = $this->summaryData($request);

@@ -212,6 +212,18 @@ class PayablesLedger
             $arDue[$key][$period] = ($arDue[$key][$period] ?? 0) + $amt;
         }
 
+        $arReturns = DB::table('return_orders')
+            ->whereNull('voided_at')
+            ->where('occurred_on', '<=', $asOf->toDateString())
+            ->select('unit_id', 'billing_entity_id', 'occurred_on', 'amount_cents')
+            ->cursor();
+        foreach ($arReturns as $ret) {
+            $key = $ret->billing_entity_id ? 'entity-'.$ret->billing_entity_id : 'unit-'.$ret->unit_id;
+            if (!isset($arMeta[$key])) continue;
+            $period = substr((string) $ret->occurred_on, 0, 7);
+            $arDue[$key][$period] = ($arDue[$key][$period] ?? 0) - (int) $ret->amount_cents;
+        }
+
         $arReceipts = DB::table('receipts as r')->leftJoin('statements as s', 's.id', '=', 'r.statement_id')
             ->whereNull('r.voided_at')
             ->select('s.subject', 'r.unit_id', 'r.period', 'r.amount_cents', 'r.write_off_cents')

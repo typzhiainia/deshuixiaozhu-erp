@@ -24,7 +24,17 @@ class Accounts
             ->where('receipts.period', $period)->orderByDesc('receipts.id')
             ->select('receipts.*', 'units.name as unit_name', 'statements.name as statement_name', 'statements.subject')->paginate(20)->withQueryString();
 
-        return view('portal', compact('period', 'units', 'ledger', 'receipts') + [
+        $pendingProofs = \Illuminate\Support\Facades\Schema::hasTable('payment_proofs')
+            ? DB::table('payment_proofs as p')
+                ->join('units as u', 'u.id', '=', 'p.unit_id')
+                ->join('statements as s', 's.id', '=', 'p.statement_id')
+                ->where('p.status', 'pending')
+                ->select('p.*', 'u.name as unit_name', 's.name as statement_name', 's.period as statement_period')
+                ->latest('p.id')
+                ->get()
+            : collect();
+
+        return view('portal', compact('period', 'units', 'ledger', 'receipts', 'pendingProofs') + [
             'page' => 'accounts',
             'statementPaid' => DB::table('receipts')->where('period', $period)->whereNotNull('statement_id')->whereNull('voided_at')->selectRaw('COALESCE(SUM(amount_cents + write_off_cents), 0) as total')->value('total'),
             'token' => (string) Str::uuid(),

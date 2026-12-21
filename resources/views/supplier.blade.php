@@ -49,7 +49,7 @@ $supplierTabs = [
     @if($entities->isNotEmpty())
         <div class="entity-chips">
             @foreach($entities as $entity)
-                @php($boundCount = $units->where('billing_entity_id', $entity->id)->count())
+                @php $boundCount = $units->where('billing_entity_id', $entity->id)->count(); @endphp
                 <div class="entity-chip">
                     <span class="entity-chip-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V8.5L12 4l7 4.5V21"/><path d="M9.5 21v-4.5h5V21"/></svg></span>
                     <div>
@@ -77,7 +77,7 @@ $supplierTabs = [
         <thead><tr><th>下单单位</th><th>当前结算方式</th><th>联系人</th><th>操作</th></tr></thead>
         <tbody>
         @forelse($units as $unit)
-            @php($entityName = $entities->firstWhere('id', $unit->billing_entity_id)?->name)
+            @php $entityName = $entities->firstWhere('id', $unit->billing_entity_id)?->name; @endphp
             <tr>
                 <td><strong>{{ $unit->name }}</strong></td>
                 <td>
@@ -368,7 +368,7 @@ $supplierTabs = [
     <div class="table-wrap"><table>
         <thead><tr><th>时间</th><th>操作人</th><th>操作动作</th><th>业务对象</th><th>变更详情</th></tr></thead>
         <tbody>@forelse($logs as $entry)
-            @php($prettyJson = json_encode(json_decode($entry->changes), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT))
+            @php $prettyJson = json_encode(json_decode($entry->changes), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT); @endphp
             <tr>
                 <td class="muted">{{ $entry->created_at }}</td>
                 <td>{{ $entry->actor }} <small class="muted">({{ $entry->username }})</small></td>

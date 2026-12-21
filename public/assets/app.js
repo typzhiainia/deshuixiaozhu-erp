@@ -1,6 +1,56 @@
 document.querySelectorAll('[data-print]').forEach(button =>
     button.addEventListener('click', () => window.print()));
 
+/* 微信文本智能识单 */
+document.addEventListener('click', async event => {
+    const btn = event.target.closest('[data-parse-btn]');
+    if (!btn) return;
+    const box = btn.closest('[data-text-parser]');
+    const input = box?.querySelector('[data-parse-input]');
+    const result = box?.querySelector('[data-parse-result]');
+    const endpoint = box?.dataset.endpoint || '/admin/orders/parse-text';
+    const text = (input?.value || '').trim();
+    if (!text) {
+        showToast('请先粘贴采购文本', true);
+        return;
+    }
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content
+        || document.querySelector('input[name="_token"]')?.value || '';
+    try {
+        btn.disabled = true;
+        const resp = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': csrf,
+            },
+            body: JSON.stringify({ text }),
+        });
+        if (!resp.ok) throw new Error('识别请求失败');
+        const data = await resp.json();
+        let filled = 0;
+        for (const item of (data.matched || [])) {
+            const field = document.querySelector(`input[name="items[${item.product_id}]"]`);
+            if (field) {
+                field.value = String(item.quantity);
+                field.dispatchEvent(new Event('input', { bubbles: true }));
+                filled++;
+            }
+        }
+        const miss = (data.unmatched || []).map(u => `${u.raw}（${u.reason}）`).join('；');
+        if (result) {
+            result.hidden = false;
+            result.textContent = `已自动填入 ${filled} 种商品` + (miss ? `。未识别：${miss}` : '，全部匹配成功！');
+        }
+        showToast(`已识别并填入 ${filled} 种商品`);
+    } catch {
+        showToast('文本识单失败，请检查网络或重试', true);
+    } finally {
+        btn.disabled = false;
+    }
+});
+
 /* 深浅色模式切换（本地持久化） */
 document.addEventListener('click', event => {
     const toggle = event.target.closest('[data-dark-toggle]');

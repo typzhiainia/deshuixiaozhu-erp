@@ -1,0 +1,16 @@
+{
+  "name": "得水小筑 ERP",
+  "short_name": "得水ERP",
+  "description": "开源生鲜与通用批发订货、进销存、配送溯源与对账管理系统",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f1714",
+  "theme_color": "#0b7a3c",
+  "icons": [
+    {
+      "src": "/assets/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
