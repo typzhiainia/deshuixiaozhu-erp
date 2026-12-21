@@ -1,0 +1,44 @@
+name: Release Package
+
+on:
+  push:
+    tags:
+      - 'v*'
+  release:
+    types:
+      - published
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, zip, fileinfo, mbstring, xml
+          coverage: none
+
+      - name: Install Composer dependencies
+        run: composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Build release package
+        run: |
+          rm -rf /tmp/erp-dist
+          php artisan procurement:release-pack /tmp/erp-dist
+          mv /tmp/erp-dist/v*.zip /tmp/erp-dist/erp.zip
+          ls -lh /tmp/erp-dist/erp.zip
+          sha256sum /tmp/erp-dist/erp.zip
+
+      - name: Upload erp.zip to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name || github.ref_name }}
+          files: /tmp/erp-dist/erp.zip
+          generate_release_notes: true
