@@ -446,9 +446,10 @@ Artisan::command('procurement:demo-orders {--fresh : 清空演示订单后重新
         $ratio = $back === 0 ? [40, 70] : [70, 95];
         foreach ($units as $entry) {
             $sum = 0;
+            $periodEnd = \Illuminate\Support\Carbon::createFromFormat('!Y-m', $period)->endOfMonth()->toDateString();
             foreach ($db::table('orders as o')->join('order_lines as l', 'l.order_id', '=', 'o.id')
                 ->where('o.unit_id', $entry['unit']->id)->where('o.status', 'delivered')
-                ->whereBetween('o.delivery_date', [$period.'-01', $period.'-31'])
+                ->whereBetween('o.delivery_date', [$period.'-01', $periodEnd])
                 ->get(['l.price_cents', 'l.actual']) as $line) {
                 $sum += App\Services\Billing::line($line->price_cents, $line->actual) ?? 0;
             }
@@ -649,8 +650,12 @@ Artisan::command('procurement:install', function () {
     if ($this->call('migrate', ['--force'=>true]) !== 0 || User::exists()) return 1;
     $code = bin2hex(random_bytes(16));
     $path = storage_path('framework/install.key');
-    if (!file_put_contents($path, json_encode(['hash'=>hash('sha256',$code),'expires'=>time()+900]), LOCK_EX)) return 1;
-    chmod($path,0600);
+    $tmp = $path.'.tmp.'.bin2hex(random_bytes(6));
+    $payload = json_encode(['hash'=>hash('sha256',$code),'expires'=>time()+900]);
+    if ($payload === false || file_put_contents($tmp, $payload, LOCK_EX) !== strlen($payload) || !chmod($tmp, 0600) || !rename($tmp, $path)) {
+        @unlink($tmp);
+        return 1;
+    }
     $this->info("打开 /install 完成管理员设置。15 分钟内有效的安装码为 ".$code);
 })->purpose('初始化数据库并临时开启网页安装向导');
 
@@ -690,7 +695,7 @@ Artisan::command('procurement:verify-update {mode} {version}', function () {
     if ($meta['database'] !== Illuminate\Support\Facades\DB::connection()->getDatabaseName()
         || $this->argument('version') !== config('updates.version')) return 1;
     if ($this->argument('mode') === 'migrate' && $this->call('migrate',['--force'=>true])!==0) return 1;
-    if (Updater::snapshot() !== $expected || !view()->exists('updates') || !view()->exists('portal')) return 1;
+    if (Updater::snapshot(array_keys($expected)) !== $expected || !view()->exists('updates') || !view()->exists('portal')) return 1;
     if ($this->argument('mode') === 'verify' && realpath(config('updates.root').'/current')!==base_path()) return 1;
     $response = app(Illuminate\Contracts\Http\Kernel::class)->handle(
         Illuminate\Http\Request::create(rtrim(config('app.url'),'/').'/login','GET')

@@ -69,10 +69,11 @@ $isActive=function(string $path,array $options)use($page,$admin){
 $brandName = $workspace['brand']['name'] ?? config('app.name');
 $brandLogo = $workspace['brand']['logo'] ?? null;
 $brandTheme = $workspace['brand']['theme'] ?? 'emerald';
+$brandSwatch = \App\Services\SystemSettings::THEMES[$brandTheme]['swatch'] ?? '#0b7a3c';
 $buildInfo = $page !== 'login' ? \App\Http\Controllers\UpdateController::currentBuildInfo() : ['version' => '', 'build' => ''];
 @endphp
 <!doctype html>
-<html lang="zh-CN" data-theme="{{ $brandTheme }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf-token" content="{{ csrf_token() }}"><title>{{ $titles[$page] }} · {{ $brandName }}</title><link rel="icon" href="{{ $brandLogo ?: '/assets/favicon.svg' }}"@if(!$brandLogo) type="image/svg+xml"@endif><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#0b7a3c"><link rel="stylesheet" href="/assets/app.css?v=35"><script src="/assets/app.js?v=24" defer></script><script>(function(){try{if(localStorage.getItem('erp_color_scheme')==='dark')document.documentElement.dataset.colorScheme='dark';}catch(e){}})();</script></head>
+<html lang="zh-CN" data-theme="{{ $brandTheme }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf-token" content="{{ csrf_token() }}"><title>{{ $titles[$page] }} · {{ $brandName }}</title><link rel="icon" href="{{ $brandLogo ?: '/assets/favicon.svg' }}"@if(!$brandLogo) type="image/svg+xml"@endif><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="{{ $brandSwatch }}"><link rel="stylesheet" href="/assets/app.css?v=36"><script src="/assets/app.js?v=25" defer></script><script>(function(){try{if(localStorage.getItem('erp_color_scheme')==='dark')document.documentElement.dataset.colorScheme='dark';}catch(e){}})();</script></head>
 <body class="{{ $page==='login'?'login-page':($admin?'admin-page':'buyer-page') }}{{ $page==='catalog'?' catalog-page':'' }}"@if($page!=='login') data-app-version="{{ $buildInfo['version'] }}" data-app-build="{{ $buildInfo['build'] }}"@endif>
 @if($page==='login')
 @include('portal-pages.login')

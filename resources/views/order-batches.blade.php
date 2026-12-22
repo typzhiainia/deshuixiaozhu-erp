@@ -4,7 +4,7 @@
         <thead><tr><th>商品</th><th>批号 / 序列号</th><th>数量</th><th>有效期至</th><th>质检 / 随货凭证</th><th>操作</th></tr></thead>
         <tbody>
         @forelse($batches as $batch)
-            <tr><td>{{ $lines->firstWhere('id',$batch->order_line_id)->name }}</td><td>{{ $batch->lot }}</td>
+            <tr><td>{{ $lines->firstWhere('id',$batch->order_line_id)?->name ?? '已删除商品' }}</td><td>{{ $batch->lot }}</td>
             <td>{{ \App\Services\Quantity::show($batch->quantity) }}</td><td>{{ $batch->expires_on ?: '长期 / 不限' }}</td>
             <td>@if($batch->document_path)<a href="/admin/supplier/batches/{{ $batch->id }}/document">下载</a> · @endif<a href="/admin/supplier/batches/{{ $batch->id }}/label" target="_blank">标签</a> · <a href="/trace/{{ urlencode($batch->lot) }}" target="_blank">溯源</a></td>
             <td>@if($deliverable)

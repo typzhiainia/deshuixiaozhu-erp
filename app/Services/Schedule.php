@@ -12,7 +12,8 @@ class Schedule
 
     public static function cutoff(string $day): Carbon
     {
-        $time = (string)config('procurement.cutoff');
+        $configured = (string) (SystemSettings::get('order_cutoff') ?: config('procurement.cutoff'));
+        $time = $configured !== '' ? $configured : '21:00';
         if (!preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/D', $time)) {
             throw new \RuntimeException('ORDER_CUTOFF 应使用 24 小时制 HH:MM');
         }

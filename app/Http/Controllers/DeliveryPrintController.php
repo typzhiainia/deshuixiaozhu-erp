@@ -10,10 +10,13 @@ use Illuminate\Validation\ValidationException;
 
 class DeliveryPrintController
 {
-    private function selectedOrders(Request $request, array $ids)
+    private function selectedOrders(Request $request, array $ids, bool $lock = true)
     {
-        $orders = OrderRecords::visibleTo($request->user())
-            ->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
+        $query = OrderRecords::visibleTo($request->user())->whereIn('id', $ids)->orderBy('id');
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+        $orders = $query->get();
         abort_unless($orders->count() === count($ids), 404);
         if ($orders->contains('status', 'cancelled')) {
             throw ValidationException::withMessages(['ids' => '所选订单中有已撤销的订单，请返回配送列表重新选择。']);
@@ -27,12 +30,10 @@ class DeliveryPrintController
             'ids' => 'required|array|list|min:1|max:100',
             'ids.*' => 'required|distinct|integer|min:1',
         ]);
-        return DB::transaction(function () use ($request, $data) {
-            $orders = $this->selectedOrders($request, $data['ids']);
-            $lines = DB::table('order_lines')->whereIn('order_id', $data['ids'])
-                ->where('requested', '>', 0)->orderBy('id')->get()->groupBy('order_id');
-            return view('delivery-print', compact('orders','lines'));
-        }, 3);
+        $orders = $this->selectedOrders($request, $data['ids'], false);
+        $lines = DB::table('order_lines')->whereIn('order_id', $data['ids'])
+            ->where('requested', '>', 0)->orderBy('id')->get()->groupBy('order_id');
+        return view('delivery-print', compact('orders', 'lines'));
     }
 
     public function confirm(Request $request)
@@ -43,9 +44,10 @@ class DeliveryPrintController
             'slips.*.version' => 'required|integer|min:1',
         ]);
         $versions = array_column($data['slips'], 'version', 'id');
-        $changed = DB::transaction(function () use ($request, $versions) {
-            $orders = $this->selectedOrders($request, array_keys($versions));
+        [$changed, $updated] = DB::transaction(function () use ($request, $versions) {
+            $orders = $this->selectedOrders($request, array_keys($versions), true);
             $stale = [];
+            $updated = 0;
             foreach ($orders as $order) {
                 $printedVersion = (int) $versions[$order->id];
                 if ($printedVersion > $order->version) {
@@ -63,10 +65,11 @@ class DeliveryPrintController
                     'last_printed_version' => $printedVersion,
                 ]);
                 OperationLog::record($request->user()->id, '确认打印送货单', $order->number, ['版本' => $printedVersion]);
+                $updated++;
             }
-            return $stale;
+            return [$stale, $updated];
         }, 3);
-        $message = '已登记 '.count($versions).' 张送货单的打印结果。';
+        $message = "已登记 {$updated} 张送货单的打印结果。";
         if ($changed) {
             $message .= '以下订单在预览后已变更，请核对最新送货单：'.implode('、', $changed).'。';
         }

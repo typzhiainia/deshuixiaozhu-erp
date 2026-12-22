@@ -26,19 +26,23 @@ class StaffController
             'active' => 'required|boolean',
         ]);
 
-        DB::transaction(function () use ($request, $id, $data) {
-            $staff = $id ? User::whereIn('role', array_keys(User::STAFF_ROLES))->lockForUpdate()->findOrFail($id) : new User();
-            // Keep historical assignments and unit access tied to a single identity.
-            if ($id && ($staff->role !== $data['role'] || $staff->unit_id !== (isset($data['unit_id']) ? (int)$data['unit_id'] : null))) {
-                throw ValidationException::withMessages(['role'=>'岗位和所属单位固定。调岗请停用原账号并新增账号。']);
-            }
-            $staff->fill(['role'=>$data['role'], 'unit_id'=>$data['unit_id'] ?? null,
-                'active'=>$data['active'], 'username'=>$data['username'], 'name'=>$data['name']]);
-            if (!empty($data['account_password'])) $staff->password = $data['account_password'];
-            $staff->save();
-            OperationLog::record($request->user()->id, '保存岗位账号', $staff->username,
-                ['岗位'=>User::STAFF_ROLES[$staff->role], '启用'=>$staff->active]);
-        }, 3);
+        try {
+            DB::transaction(function () use ($request, $id, $data) {
+                $staff = $id ? User::whereIn('role', array_keys(User::STAFF_ROLES))->lockForUpdate()->findOrFail($id) : new User();
+                // Keep historical assignments and unit access tied to a single identity.
+                if ($id && ($staff->role !== $data['role'] || $staff->unit_id !== (isset($data['unit_id']) ? (int)$data['unit_id'] : null))) {
+                    throw ValidationException::withMessages(['role'=>'岗位和所属单位固定。调岗请停用原账号并新增账号。']);
+                }
+                $staff->fill(['role'=>$data['role'], 'unit_id'=>$data['unit_id'] ?? null,
+                    'active'=>$data['active'], 'username'=>$data['username'], 'name'=>$data['name']]);
+                if (!empty($data['account_password'])) $staff->password = $data['account_password'];
+                $staff->save();
+                OperationLog::record($request->user()->id, '保存岗位账号', $staff->username,
+                    ['岗位'=>User::STAFF_ROLES[$staff->role], '启用'=>$staff->active]);
+            }, 3);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['username' => '账号已被占用，请更换后重试。']);
+        }
         return redirect('/admin/manage#staff')->with('message', '岗位账号已保存。');
     }
 
@@ -88,7 +92,7 @@ class StaffController
             foreach ($orders as $order) {
                 if ($order->status !== 'submitted'
                     || $order->dispatched_at !== null
-                    || in_array($order->delivery_mode ?? 'self', ['express', 'pickup'], true)) {
+                    || in_array($order->fulfillment_method ?? 'delivery', ['express', 'pickup'], true)) {
                     $skipped++;
                     continue;
                 }

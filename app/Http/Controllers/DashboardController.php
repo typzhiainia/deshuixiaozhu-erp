@@ -63,7 +63,7 @@ class DashboardController
             ->join('order_lines as l', 'l.id', '=', 'b.order_line_id')
             ->join('orders as o', 'o.id', '=', 'l.order_id')
             ->where('o.status', '!=', 'cancelled')
-            ->where('o.delivery_date', '>=', $today->copy()->subDays(90)->toDateString())
+            ->where('o.delivery_date', '>=', $today->copy()->subDays((int) \App\Services\SystemSettings::get('batch_lookback_days'))->toDateString())
             ->whereNotNull('b.expires_on')
             ->where('b.expires_on', '<=', $today->copy()->addDays(30)->toDateString())
             ->count();

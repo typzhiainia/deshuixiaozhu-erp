@@ -62,7 +62,7 @@
     </section>
 </div>
 
-<div class="ui-drawer" id="drawer-upstream" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-upstream-title">
+<div class="ui-drawer" id="drawer-upstream" @if($errors->hasAny(['name','category','contact','phone','active','note'])) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-upstream-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
@@ -71,15 +71,15 @@
         </header>
         <form method="post" action="/admin/upstream-suppliers" data-default-action="/admin/upstream-suppliers" class="ui-drawer-body">@csrf
             <div class="ui-drawer-fields">
-                <label>供应商名称<input name="name" required maxlength="120" placeholder="如：绿源蔬菜基地"></label>
-                <label>供货类别<input name="category" required maxlength="100" placeholder="如：叶菜类、干调粮油"></label>
-                <label>联系人<input name="contact" maxlength="60"></label>
-                <label>联系电话<input name="phone" type="tel" maxlength="40"></label>
+                <label>供应商名称<input name="name" required maxlength="120" value="{{ old('name') }}" placeholder="如：绿源蔬菜基地"></label>
+                <label>供货类别<input name="category" required maxlength="100" value="{{ old('category') }}" placeholder="如：叶菜类、干调粮油"></label>
+                <label>联系人<input name="contact" maxlength="60" value="{{ old('contact') }}"></label>
+                <label>联系电话<input name="phone" type="tel" maxlength="40" value="{{ old('phone') }}"></label>
                 <label>合作状态<select name="active">
-                    <option value="1">合作中</option>
-                    <option value="0">已停用</option>
+                    <option value="1" @selected((string) old('active', '1') === '1')>合作中</option>
+                    <option value="0" @selected((string) old('active') === '0')>已停用</option>
                 </select></label>
-                <label>备注<textarea name="note" maxlength="500" rows="3" placeholder="可选，如结算周期、配送方式"></textarea></label>
+                <label>备注<textarea name="note" maxlength="500" rows="3" placeholder="可选，如结算周期、配送方式">{{ old('note') }}</textarea></label>
             </div>
             <footer class="ui-drawer-foot">
                 <button type="button" class="button" data-drawer-close>取消</button>

@@ -11,6 +11,7 @@ $gapCount = $gapCount ?? 0;
 $drivers = $drivers ?? collect();
 @endphp
 
+<div data-pjax-zone="order-list">
 @if($page==='summary')
 @php
     $wechatSummaryLines = [
@@ -51,7 +52,6 @@ $drivers = $drivers ?? collect();
 </div>
 @endif
 
-<div data-pjax-zone="order-list">
     @if($page==='summary')
         <form class="filter toolbar-inline" method="get" action="/admin/summary" data-pjax-form>
             <label>交付日期<input name="day" type="date" value="{{ $day }}" required></label>
@@ -112,7 +112,7 @@ $drivers = $drivers ?? collect();
             </table></div>
         </section>
         @if(($suppliers ?? collect())->isNotEmpty())
-        <div class="ui-drawer" id="drawer-restock-inbound" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-restock-title">
+        <div class="ui-drawer" id="drawer-restock-inbound" @if($errors->hasAny(['items', 'day']) || (is_array(old('items')) && $errors->any())) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-restock-title">
             <div class="ui-drawer-backdrop" data-drawer-close></div>
             <div class="ui-drawer-panel" style="width:min(760px,100vw)">
                 <header class="ui-drawer-head">
@@ -120,7 +120,7 @@ $drivers = $drivers ?? collect();
                     <button type="button" class="ui-drawer-close" data-drawer-close aria-label="关闭">×</button>
                 </header>
                 <form class="ui-drawer-body" method="post" action="/admin/summary/restock-inbound">@csrf
-                    <input type="hidden" name="token" value="{{ \Illuminate\Support\Str::uuid() }}">
+                    <input type="hidden" name="token" value="{{ old('token', \Illuminate\Support\Str::uuid()) }}">
                     <input type="hidden" name="day" value="{{ $day }}">
                     <div class="ui-drawer-fields">
                         <p class="drawer-tip">确认供应商、入库数量与不含税单价后，将直接生成对应的采购入库流水并更新移动加权均价。</p>
@@ -133,12 +133,12 @@ $drivers = $drivers ?? collect();
                                     <td>
                                         <select name="items[{{ $idx }}][supplier_id]" required>
                                             @foreach($suppliers as $sup)
-                                                <option value="{{ $sup->id }}" @selected((int) ($g->supplier_id ?? 0) === (int) $sup->id)>{{ $sup->name }}</option>
+                                                <option value="{{ $sup->id }}" @selected((int) old("items.$idx.supplier_id", $g->supplier_id ?? 0) === (int) $sup->id)>{{ $sup->name }}</option>
                                             @endforeach
                                         </select>
                                     </td>
-                                    <td><input class="small-input" type="number" name="items[{{ $idx }}][quantity]" step="0.01" min="0.01" max="999999.99" value="{{ number_format($g->gap / 100, 2, '.', '') }}" required></td>
-                                    <td><input class="small-input" type="number" name="items[{{ $idx }}][unit_cost]" step="0.01" min="0" max="999999.99" value="0.00" required></td>
+                                    <td><input class="small-input" type="number" name="items[{{ $idx }}][quantity]" step="0.01" min="0.01" max="999999.99" value="{{ old("items.$idx.quantity", number_format($g->gap / 100, 2, '.', '')) }}" required></td>
+                                    <td><input class="small-input" type="number" name="items[{{ $idx }}][unit_cost]" step="0.01" min="0" max="999999.99" value="{{ old("items.$idx.unit_cost", '0.00') }}" required></td>
                                 </tr>
                             @endforeach
                             </tbody>
@@ -217,7 +217,7 @@ $drivers = $drivers ?? collect();
                     <button class="button" formmethod="post" formaction="/admin/deliveries/batch-driver">批量派单</button>
                 @endif
                 <button class="button" formmethod="post" formaction="/admin/deliveries/batch-dispatch">批量开始配送</button>
-                <button class="button">批量打印送货单</button>
+                <button class="button" data-print-submit>批量打印送货单</button>
             </form>
             @endif
         </div>

@@ -23,12 +23,15 @@ class Backup
                 $connection->unprepared('VACUUM INTO '.$connection->getPdo()->quote($dir.'/database.sqlite'));
             } elseif ($connection->getDriverName() === 'mysql') {
                 $cfg = $connection->getConfig();
-                $args = ['mysqldump','--no-defaults','--single-transaction','--quick','--no-tablespaces',
+                $args = ['mysqldump','--no-defaults','--default-character-set=utf8mb4','--single-transaction','--quick','--no-tablespaces',
                     '--set-gtid-purged=OFF','--result-file='.$dir.'/database.sql','--user='.$cfg['username']];
                 if (!empty($cfg['unix_socket'])) {
                     $args[] = '--socket='.$cfg['unix_socket'];
                 } else {
-                    array_push($args,'--protocol=TCP','--host='.$cfg['host'],'--port='.$cfg['port']);
+                    array_push($args,'--protocol=TCP','--host='.$cfg['host']);
+                    if (!empty($cfg['port'])) {
+                        $args[] = '--port='.$cfg['port'];
+                    }
                 }
                 $args[] = $cfg['database'];
                 (new Process($args, null, ['MYSQL_PWD'=>$cfg['password'] ?? ''], null, 3600))->mustRun();

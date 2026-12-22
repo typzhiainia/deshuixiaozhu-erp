@@ -4,7 +4,8 @@ use App\Services\Quantity;
 $labels=['submitted'=>'待配送','dispatching'=>'配送中','delivered'=>'已配送','cancelled'=>'已撤销'];
 $colors=['submitted'=>'#378add','dispatching'=>'#efa928','delivered'=>'#18a654','cancelled'=>'#a6afb5'];
 $total=array_sum($progress);
-$today = array_key_last($trend);
+$today = $trend ? array_key_last($trend) : now()->toDateString();
+$latestTrend = $trend ? end($trend) : [0, 0];
 $todayDeliveries = '/admin/deliveries?day='.$today;
 $kpiLinks = [$todayDeliveries, '/admin/summary?day='.$today, $todayDeliveries.'&status=dispatching', $todayDeliveries.'&status=delivered'];
 $coreLinks = ['/admin/manage#units', '/admin/upstream-suppliers', '/admin/manage?stock=available#products', '/admin/manage#categories'];
@@ -16,8 +17,8 @@ foreach ($progress as $key=>$count) {
     $stops[]=$colors[$key].' '.$position.'% '.$next.'%';
     $position=$next;
 }
-$peak=max(1,...array_map('max',array_values($trend)));
 $trendValues=array_values($trend);
+$peak=$trendValues ? max(1,...array_map('max',$trendValues)) : 1;
 $yesterdayAmount=($trendValues[count($trendValues)-2]??[0])[0];
 $pct=function($now,$before){return $before>0?(int)round(($now-$before)/$before*100):null;};
 $kpiIcons=[
@@ -27,10 +28,10 @@ $kpiIcons=[
 'check'=>'<circle cx="12" cy="12" r="8.5"/><path d="m8 12.3 2.7 2.7L16.2 9.4"/>',
 ];
 $kpis=[
-['label'=>'今日订单数','value'=>$total.' 单','delta'=>$pct($total,array_sum($prev)),'icon'=>'cart','bg'=>'#e4f6ec','fg'=>'#0c8a44'],
-['label'=>'今日采购金额','value'=>Billing::show(last($trend)[0]),'delta'=>$pct(last($trend)[0],$yesterdayAmount),'icon'=>'yuan','bg'=>'#fdf0da','fg'=>'#dd8a06'],
-['label'=>'今日配送中','value'=>$progress['dispatching'].' 单','delta'=>$pct($progress['dispatching'],$prev['dispatching']),'icon'=>'truck','bg'=>'#fff3dd','fg'=>'#e8960a'],
-['label'=>'今日已签收','value'=>$progress['delivered'].' 单','delta'=>$pct($progress['delivered'],$prev['delivered']),'icon'=>'check','bg'=>'#e4f6ec','fg'=>'#0c8a44'],
+['label'=>'今日订单数','value'=>$total.' 单','delta'=>$pct($total,array_sum($prev)),'icon'=>'cart','tone'=>'tone-green'],
+['label'=>'今日采购金额','value'=>Billing::show($latestTrend[0]),'delta'=>$pct($latestTrend[0],$yesterdayAmount),'icon'=>'yuan','tone'=>'tone-orange'],
+['label'=>'今日配送中','value'=>$progress['dispatching'].' 单','delta'=>$pct($progress['dispatching'],$prev['dispatching']),'icon'=>'truck','tone'=>'tone-amber'],
+['label'=>'今日已签收','value'=>$progress['delivered'].' 单','delta'=>$pct($progress['delivered'],$prev['delivered']),'icon'=>'check','tone'=>'tone-green'],
 ];
 $taskIcons=[
 '<path d="M6 2.8h8.5L19 7.3V21H6z"/><path d="M14.5 2.8v4.5H19"/><path d="m9 14.5 2.2 2.2 4.3-4.2"/>',
@@ -67,7 +68,7 @@ $welcomeSubtitle = $dashSettings['welcome_subtitle'] !== ''
 <div class="db-kpis">
 @foreach($kpis as $kpi)
 <a class="db-kpi" href="{{ $kpiLinks[$loop->index] }}">
-<span class="db-kpi-icon" style="background:{{ $kpi['bg'] }};color:{{ $kpi['fg'] }}">{!! $iconSvg($kpiIcons[$kpiIcons[$kpi['icon']] ? $kpi['icon'] : 'cart']) !!}</span>
+<span class="db-kpi-icon {{ $kpi['tone'] }}">{!! $iconSvg($kpiIcons[$kpi['icon']] ?? $kpiIcons['cart']) !!}</span>
 <span class="db-kpi-body"><span class="db-kpi-label">{{ $kpi['label'] }}</span><strong>{{ $kpi['value'] }}</strong>
 @if($kpi['delta']!==null)<small class="db-delta {{ $kpi['delta']>=0?'up':'down' }}">{{ $kpi['delta']>=0?'↑':'↓' }} 较昨日 {{ $kpi['delta']>=0?'+':'' }}{{ $kpi['delta'] }}%</small>@else<small class="db-delta flat">昨日暂无数据</small>@endif
 </span></a>@endforeach
@@ -82,11 +83,13 @@ $welcomeSubtitle = $dashSettings['welcome_subtitle'] !== ''
 @foreach($trend as $day=>$amounts)
 <div data-day="{{ $day }}" data-ordered="{{ Billing::show($amounts[0]) }}" data-delivered="{{ Billing::show($amounts[1]) }}">
 @foreach($amounts as $amount)<i style="height:{{ 100*$amount/$peak }}%"></i>@endforeach</div>
-@endforeach</div><div class="db-axis"><span>{{ array_key_first($trend) }}</span><span>{{ array_key_last($trend) }}</span></div>
+@endforeach</div><div class="db-axis"><span>{{ array_key_first($trend) ?: $today }}</span><span>{{ $today }}</span></div>
+@if($trend)
 <label class="trend-picker">查看日期<input type="range" min="0" max="{{ count($trend)-1 }}" value="{{ count($trend)-1 }}" aria-valuetext="{{ $today }}" data-trend-picker></label>
-<p data-trend-readout>{{ $today }} · 订购 {{ Billing::show(last($trend)[0]) }} · 实送 {{ Billing::show(last($trend)[1]) }}</p>
-<a data-trend-detail href="/admin/summary?day={{ $today }}">查看当日采购明细</a></section>
-<section><h2>今日配送状态</h2><div class="db-ring-layout"><div class="db-ring" style="background:{{ $stops?'conic-gradient('.implode(',',$stops).')':'#e6ede8' }}"><strong>{{ $total }} 单</strong></div>
+<p data-trend-readout>{{ $today }} · 订购 {{ Billing::show($latestTrend[0]) }} · 实送 {{ Billing::show($latestTrend[1]) }}</p>
+<a data-trend-detail href="/admin/summary?day={{ $today }}">查看当日采购明细</a>
+@endif</section>
+<section><h2>今日配送状态</h2><div class="db-ring-layout"><div @class(['db-ring', 'db-ring-empty' => !$stops]) @if($stops) style="background:conic-gradient({{ implode(',',$stops) }})" @endif><strong>{{ $total }} 单</strong></div>
 <div>@foreach($labels as $key=>$label)<p><a href="{{ $todayDeliveries.'&status='.$key }}"><i style="background:{{ $colors[$key] }}"></i>{{ $label }}　{{ $progress[$key] }}</a></p>@endforeach</div></div></section>
 <section><h2>核心数据</h2><div class="db-core">@foreach($core as $label=>$value)<a href="{{ $coreLinks[$loop->index] }}"><span class="db-core-icon">{!! $iconSvg($coreIcons[$loop->index]) !!}</span><span>{{ $label }}</span><strong>{{ $value }}</strong></a>@endforeach</div></section>
 <section><h2>热销商品排行</h2><p>近 30 天，按订购量</p>

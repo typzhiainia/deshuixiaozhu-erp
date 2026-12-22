@@ -75,7 +75,7 @@ $defaultCategoryIcon = '<path d="M4.5 8.5 12 3.5l7.5 5v11a1 1 0 0 1-1 1h-13a1 1 
 @php
     $searchTokens = trim(implode(' ', array_filter([$p->name, $p->category, $p->spec, $p->sku ?? '', $p->barcode ?? ''])));
 @endphp
-<article class="produce" data-frequency="{{ $frequencies->get($p->id,0) }}" data-product-id="{{ $p->id }}" @if(!$visibleProducts->has($loop->index)) hidden @endif data-product-category="{{ $p->category }}" data-product-spec="{{ $p->spec }}" data-product-sku="{{ $p->sku ?? '' }}" data-product-barcode="{{ $p->barcode ?? '' }}" data-product="{{ $searchTokens }}">
+<article class="produce" data-frequency="{{ $frequencies->get($p->id,0) }}" data-product-id="{{ $p->id }}" @if(!$visibleProducts->contains('id', $p->id)) hidden @endif data-product-category="{{ $p->category }}" data-product-spec="{{ $p->spec }}" data-product-sku="{{ $p->sku ?? '' }}" data-product-barcode="{{ $p->barcode ?? '' }}" data-product="{{ $searchTokens }}">
 <div class="produce-image" data-product-detail="{{ $p->id }}">
 @if($p->image)<img src="{{ str_starts_with($p->image, 'product-images/') ? '/'.$p->image : '/assets/produce/'.$p->image.'.webp' }}" alt="" loading="lazy">@else<span aria-hidden="true">{{ mb_substr($p->name,0,1) }}</span>@endif
 @if($frequencies->get($p->id,0))<span class="produce-badge">常购 {{ $frequencies->get($p->id,0) }} 次</span>@endif
@@ -86,7 +86,7 @@ $defaultCategoryIcon = '<path d="M4.5 8.5 12 3.5l7.5 5v11a1 1 0 0 1-1 1h-13a1 1 
     <h3><button type="button" class="produce-name" data-product-detail="{{ $p->id }}">{{ $p->name }}</button></h3>
     <p>{{ $p->sku ? $p->sku.' · ' : '' }}{{ $p->spec }} · {{ $p->measure }}</p>
     @if($showBuyerPrices)
-        <p class="produce-price" style="font-weight:700;color:#0c8a44;margin:2px 0 6px">{{ Billing::show($p->effective_price_cents) }} <small style="font-weight:400;color:#52675b">/ {{ $p->measure }}</small></p>
+        <p class="produce-price">{{ Billing::show($p->effective_price_cents) }} <small>/ {{ $p->measure }}</small></p>
     @endif
 <label class="stepper"><span class="sr">订购 {{ $p->name }} 数量（{{ $p->measure }}）</span><button type="button" data-step="-1" aria-label="减少 {{ $p->name }}">−</button><input name="items[{{ $p->id }}]" type="number" min="0" max="999999.99" step="0.01" value="{{ old('items.'.$p->id,$quantities[$p->id]??'') }}" placeholder="0" inputmode="decimal" data-item="{{ $p->name }}" data-price-cents="{{ $showBuyerPrices ? (int) $p->effective_price_cents : '' }}" data-image="{{ $p->image ? (str_starts_with($p->image,'product-images/') ? '/'.$p->image : '/assets/produce/'.$p->image.'.webp') : '' }}" data-measure="{{ $p->measure }}"><button type="button" data-step="1" aria-label="增加 {{ $p->name }}">+</button></label>
 </div></article>

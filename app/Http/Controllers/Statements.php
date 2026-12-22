@@ -145,16 +145,28 @@ class Statements
                             ->where('unit_id', substr($statement->subject, 5)));
                     }
                 })->exists();
+            $proofs = Schema::hasTable('payment_proofs')
+                ? DB::table('payment_proofs')->where('statement_id', $id)->lockForUpdate()->get(['id', 'status', 'amount_cents', 'note', 'created_at'])
+                : collect();
+            if ($proofs->contains('status', 'pending')) {
+                throw ValidationException::withMessages(['reason' => '存在待核销的客户付款水单，请先在应收账款页面核销或驳回后再重新打开账期。']);
+            }
             if ($statement->invoice_path || $hasActiveReceipts) {
                 throw ValidationException::withMessages(['reason' => '已有发票或有效收款记录的对账单无法重新打开。']);
             }
             DB::table('orders')->where('statement_id', $id)->update(['statement_id' => null]);
             DB::table('statements')->whereId($id)->delete();
-            OperationLog::record($request->user()->id, '重新打开账期', $statement->name, [
+            $details = [
                 '原对账单' => $statement->id, '账期' => $statement->period,
                 '原应收（分）' => $statement->amount_cents, '原明细' => json_decode($statement->snapshot, true),
                 '原因' => $data['reason'],
-            ]);
+            ];
+            if ($proofs->isNotEmpty()) {
+                $details['随单清理水单'] = $proofs->map(fn ($p) => [
+                    'id' => $p->id, '状态' => $p->status, '金额（分）' => $p->amount_cents, '备注' => $p->note, '提交时间' => $p->created_at,
+                ])->values()->all();
+            }
+            OperationLog::record($request->user()->id, '重新打开账期', $statement->name, $details);
         }, 3);
         return back()->with('message', '账期已重新打开。');
     }

@@ -1,7 +1,8 @@
+<div data-pjax-zone="invoices">
 <div class="page-head">
     <div>
         <h1>{{ $titles[$page] }}</h1>
-        <p>按账期或完整票号查询已归档的电子发票。</p>
+        <p>按账期或完整/部分票号查询已归档的电子发票。</p>
     </div>
     @if($canSeePrices)
         <div class="page-head-actions">
@@ -28,7 +29,6 @@
 </section>
 @endif
 
-<div data-pjax-zone="invoices">
     <section class="panel">
         <header class="panel-head-row">
             <div>

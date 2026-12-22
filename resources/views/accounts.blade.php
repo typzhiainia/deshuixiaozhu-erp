@@ -1,4 +1,5 @@
 @php use App\Services\Billing; @endphp
+<div data-pjax-zone="accounts">
 <div class="page-head">
     <div>
         <h1>对账结算</h1>
@@ -14,7 +15,6 @@
     </div>
 </div>
 
-<div data-pjax-zone="accounts">
     <form class="filter toolbar-inline" method="get" action="/admin/accounts" data-pjax-form>
         <label>账期<input name="period" type="month" value="{{ $period }}" required></label>
         <button class="primary">切换账期</button>
@@ -159,10 +159,9 @@
         </table></div>
         @include('pagination', ['pager' => $receipts])
     </section>
-</div>
 
 @if($units->isNotEmpty())
-<div class="ui-drawer" id="drawer-receipt" @if($errors->hasAny(['unit_id','amount','period'])) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-receipt-title">
+<div class="ui-drawer" id="drawer-receipt" @if($errors->hasAny(['unit_id','amount','period','write_off','note'])) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-receipt-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
@@ -192,6 +191,7 @@
     </div>
 </div>
 @endif
+</div>
 
 <div class="ui-drawer" id="drawer-void-receipt" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-void-receipt-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>

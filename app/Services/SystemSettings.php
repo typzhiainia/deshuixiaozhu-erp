@@ -135,6 +135,12 @@ class SystemSettings
             'categories' => self::list($stored, 'categories', $base['categories']),
             'expense_categories' => self::list($stored, 'expense_categories', $base['expense_categories']),
             'cutoff_enabled' => isset($stored['cutoff_enabled']) ? $stored['cutoff_enabled'] === '1' : $base['cutoff_enabled'],
+            'order_cutoff' => (isset($stored['order_cutoff']) && preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/D', trim((string) $stored['order_cutoff'])))
+                ? trim((string) $stored['order_cutoff'])
+                : $base['order_cutoff'],
+            'batch_lookback_days' => isset($stored['batch_lookback_days'])
+                ? max(30, min(1095, (int) $stored['batch_lookback_days']))
+                : $base['batch_lookback_days'],
             'show_buyer_prices' => isset($stored['show_buyer_prices']) ? $stored['show_buyer_prices'] === '1' : $base['show_buyer_prices'],
             'default_fulfillment' => isset($stored['default_fulfillment'], self::FULFILLMENT_METHODS[$stored['default_fulfillment']])
                 ? $stored['default_fulfillment']
@@ -194,6 +200,8 @@ class SystemSettings
             'categories' => $preset['categories'],
             'expense_categories' => $preset['expense_categories'],
             'cutoff_enabled' => $preset['cutoff_enabled'],
+            'order_cutoff' => (string) (config('procurement.cutoff') ?: '21:00'),
+            'batch_lookback_days' => 365,
             'show_buyer_prices' => $preset['show_buyer_prices'],
             'default_fulfillment' => $preset['default_fulfillment'],
             'default_tax_rate_bp' => $preset['default_tax_rate_bp'],
@@ -223,6 +231,8 @@ class SystemSettings
         $defaults = self::defaultsFor($presetKey);
         unset(
             $defaults['theme_color'],
+            $defaults['order_cutoff'],
+            $defaults['batch_lookback_days'],
             $defaults['webhook_enabled'],
             $defaults['webhook_url'],
             $defaults['company_name'],

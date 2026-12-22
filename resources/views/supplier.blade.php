@@ -102,7 +102,7 @@ $supplierTabs = [
     </table></div>
 </section>
 
-<div class="ui-drawer" id="drawer-new-entity" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-new-entity-title">
+<div class="ui-drawer" id="drawer-new-entity" @if($errors->has('name')) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-new-entity-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
@@ -111,7 +111,7 @@ $supplierTabs = [
         </header>
         <form class="ui-drawer-body" method="post" action="/admin/supplier/entities">@csrf
             <label>结算抬头名称
-                <input name="name" maxlength="120" required placeholder="如：某某集团财务结算中心">
+                <input name="name" maxlength="120" required value="{{ old('name') }}" placeholder="如：某某集团财务结算中心">
                 <small>用于合并对账单和统一开票抬头。</small>
             </label>
             <footer class="ui-drawer-foot">
@@ -123,7 +123,7 @@ $supplierTabs = [
 </div>
 
 @if($units->isNotEmpty())
-<div class="ui-drawer" id="drawer-assign-entity" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-assign-entity-title">
+<div class="ui-drawer" id="drawer-assign-entity" @if($errors->hasAny(['unit_id','billing_entity_id'])) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-assign-entity-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
@@ -134,14 +134,14 @@ $supplierTabs = [
             <label>下单单位
                 <select name="unit_id" required>
                     @foreach($units as $unit)
-                        <option value="{{ $unit->id }}">{{ $unit->name }}</option>
+                        <option value="{{ $unit->id }}" @selected((string) old('unit_id') === (string) $unit->id)>{{ $unit->name }}</option>
                     @endforeach
                 </select>
             </label>
             <label>后续订单结算主体
                 <select name="billing_entity_id">
                     <option value="">单位独立结算</option>
-                    @foreach($entities as $entity)<option value="{{ $entity->id }}">{{ $entity->name }}</option>@endforeach
+                    @foreach($entities as $entity)<option value="{{ $entity->id }}" @selected((string) old('billing_entity_id') === (string) $entity->id)>{{ $entity->name }}</option>@endforeach
                 </select>
                 <small>变更后不影响历史已下单记录，仅适用于后续新订单。</small>
             </label>
@@ -185,7 +185,7 @@ $supplierTabs = [
 </section>
 
 @if($units->isNotEmpty())
-<div class="ui-drawer" id="drawer-site" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-site-title">
+<div class="ui-drawer" id="drawer-site" @if($errors->hasAny(['unit_id','name','contact','phone','address','active'])) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-site-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
@@ -193,20 +193,20 @@ $supplierTabs = [
             <button type="button" class="ui-drawer-close" data-drawer-close aria-label="关闭">×</button>
         </header>
         <form class="ui-drawer-body" method="post" action="/admin/supplier/sites">@csrf
-            <input type="hidden" name="id" value="">
+            <input type="hidden" name="id" value="{{ old('id') }}">
             <label>所属客户单位
                 <select name="unit_id" required>
-                    @foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach
+                    @foreach($units as $unit)<option value="{{ $unit->id }}" @selected((string) old('unit_id') === (string) $unit->id)>{{ $unit->name }}</option>@endforeach
                 </select>
             </label>
-            <label>收货点名称<input name="name" maxlength="100" required placeholder="如：东区总仓 / 二食堂后厨"></label>
-            <label>联系人<input name="contact" maxlength="60" required></label>
-            <label>联系电话<input name="phone" maxlength="40" required></label>
-            <label>详细收货地址<input name="address" maxlength="220" required></label>
+            <label>收货点名称<input name="name" maxlength="100" required value="{{ old('name') }}" placeholder="如：东区总仓 / 二食堂后厨"></label>
+            <label>联系人<input name="contact" maxlength="60" required value="{{ old('contact') }}"></label>
+            <label>联系电话<input name="phone" maxlength="40" required value="{{ old('phone') }}"></label>
+            <label>详细收货地址<input name="address" maxlength="220" required value="{{ old('address') }}"></label>
             <label>状态
                 <select name="active">
-                    <option value="1">启用</option>
-                    <option value="0">停用</option>
+                    <option value="1" @selected((string) old('active', '1') === '1')>启用</option>
+                    <option value="0" @selected((string) old('active') === '0')>停用</option>
                 </select>
             </label>
             <footer class="ui-drawer-foot">
@@ -248,7 +248,7 @@ $supplierTabs = [
 </section>
 
 @if($units->isNotEmpty() && $products->isNotEmpty())
-<div class="ui-drawer" id="drawer-new-price" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-new-price-title">
+<div class="ui-drawer" id="drawer-new-price" @if($errors->hasAny(['unit_id','product_id','effective_on','price','reason'])) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-new-price-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
@@ -258,17 +258,17 @@ $supplierTabs = [
         <form class="ui-drawer-body" method="post" action="/admin/supplier/prices">@csrf
             <label>客户单位
                 <select name="unit_id" required>
-                    @foreach($units as $unit)<option value="{{ $unit->id }}" @selected($selectedUnit === (int)$unit->id)>{{ $unit->name }}</option>@endforeach
+                    @foreach($units as $unit)<option value="{{ $unit->id }}" @selected((string) old('unit_id', $selectedUnit) === (string) $unit->id)>{{ $unit->name }}</option>@endforeach
                 </select>
             </label>
             <label>商品
                 <select name="product_id" required>
-                    @foreach($products as $product)<option value="{{ $product->id }}">{{ $product->name }} · {{ $product->spec }} · {{ $product->measure }}</option>@endforeach
+                    @foreach($products as $product)<option value="{{ $product->id }}" @selected((string) old('product_id') === (string) $product->id)>{{ $product->name }} · {{ $product->spec }} · {{ $product->measure }}</option>@endforeach
                 </select>
             </label>
-            <label>生效日期<input name="effective_on" type="date" value="{{ now()->toDateString() }}" required></label>
-            <label>每计量单位单价（元）<input name="price" type="number" min="0" max="999999.99" step="0.01" required placeholder="0.00"></label>
-            <label>维护原因<input name="reason" maxlength="200" required placeholder="如：季度协议调价"></label>
+            <label>生效日期<input name="effective_on" type="date" value="{{ old('effective_on', now()->toDateString()) }}" required></label>
+            <label>每计量单位单价（元）<input name="price" type="number" min="0" max="999999.99" step="0.01" value="{{ old('price') }}" required placeholder="0.00"></label>
+            <label>维护原因<input name="reason" maxlength="200" value="{{ old('reason') }}" required placeholder="如：季度协议调价"></label>
             <footer class="ui-drawer-foot">
                 <button type="button" class="button" data-drawer-close>取消</button>
                 <button class="primary">保存合同价</button>

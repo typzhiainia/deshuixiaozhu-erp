@@ -156,7 +156,7 @@ $ready = $newer && !empty($latest['ready']) && !empty($latest['digest']) && $che
     </table></div>
 </section>
 
-<div class="ui-drawer" id="drawer-publish-notice" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-pub-title">
+<div class="ui-drawer" id="drawer-publish-notice" @if($errors->hasAny(['version','notes'])) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-pub-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
@@ -167,7 +167,7 @@ $ready = $newer && !empty($latest['ready']) && !empty($latest['digest']) && $che
             <div class="ui-drawer-fields">
                 <p class="drawer-tip">提交后，所有正在使用系统的管理员、配送员和采购单位浏览器将在 60 秒内弹出「系统已更新 · 立即刷新」提示。</p>
                 <label>公告展示版本号
-                    <input name="version" required maxlength="30" value="{{ old('version', $current) }}" placeholder="如：1.3.5">
+                    <input name="version" required maxlength="30" value="{{ old('version', $current) }}" placeholder="如：1.4.3">
                 </label>
                 <label>更新内容简述（将展示在用户弹窗中，选填）
                     <textarea name="notes" rows="3" maxlength="300" placeholder="如：新增智能补货缺口、仓库分拣单与可视化盘点">{{ old('notes', $notice['notes'] ?? '') }}</textarea>

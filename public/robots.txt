@@ -1,0 +1,9 @@
+User-agent: *
+Disallow: /admin
+Disallow: /api
+Disallow: /invoices
+Disallow: /orders
+Disallow: /catalog
+Disallow: /plans
+Disallow: /trace
+Disallow: /payment-proofs

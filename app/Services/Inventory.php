@@ -11,13 +11,30 @@ class Inventory
         'purchase'=>'采购入库', 'opening'=>'期初入库', 'loss'=>'损耗出库',
         'return'=>'采购退货', 'gain'=>'盘盈入库', 'short'=>'盘亏出库',
     ];
-    public const LABELS = self::MANUAL + ['sale'=>'销售出库','reversal'=>'实送冲回'];
-    public const INBOUND = ['purchase','opening','gain'];
+    public const LABELS = self::MANUAL + [
+        'sale' => '销售出库',
+        'reversal' => '实送冲回',
+        'return_in' => '退货回库',
+        'return_out' => '退货冲回',
+        'return_loss' => '退货报损',
+    ];
+    public const INBOUND = ['purchase', 'opening', 'gain', 'return_in'];
 
     // Divide first to keep intermediate products within signed 64-bit integers.
     private static function share(int $value, int $total, int $part): int
     {
         return intdiv($value,$total)*$part + intdiv(($value%$total)*$part + intdiv($total,2),$total);
+    }
+
+    /**
+     * Overflow-safe weighted average unit cost (cents per 1.00 unit).
+     */
+    public static function unitCostCents(int $balanceCents, int $balanceHundredths): int
+    {
+        if ($balanceHundredths <= 0) {
+            return 0;
+        }
+        return self::share($balanceCents, $balanceHundredths, 100);
     }
 
     private static function latest(int $product): ?object
@@ -95,7 +112,7 @@ class Inventory
                 }
                 if ($diff > 0) {
                     $unitCost = $book > 0
-                        ? intdiv((int) $last->balance_cents * 100 + intdiv($book, 2), $book)
+                        ? self::unitCostCents((int) $last->balance_cents, $book)
                         : ((int) ($last->unit_cost_cents
                             ?? DB::table('stock_movements')
                                 ->where('product_id', $pid)

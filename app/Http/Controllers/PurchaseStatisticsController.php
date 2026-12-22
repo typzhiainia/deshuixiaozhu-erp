@@ -57,6 +57,31 @@ class PurchaseStatisticsController
             }
         }
 
+        if (\Illuminate\Support\Facades\Schema::hasTable('return_orders')) {
+            $returns = DB::table('return_orders as r')
+                ->join('units as u', 'u.id', '=', 'r.unit_id')
+                ->whereNull('r.voided_at')
+                ->where('r.occurred_on', '>=', $month->copy()->subMonths(5)->toDateString())
+                ->where('r.occurred_on', '<', $month->copy()->addMonth()->toDateString())
+                ->when($unitId !== null, fn ($query) => $query->where('r.unit_id', $unitId))
+                ->select('r.occurred_on', 'r.unit_id', 'u.name as unit_name', 'r.amount_cents')
+                ->cursor();
+            foreach ($returns as $ret) {
+                $rMonth = substr((string) $ret->occurred_on, 0, 7);
+                if (isset($months[$rMonth])) {
+                    $months[$rMonth] -= (int) $ret->amount_cents;
+                }
+                if ($rMonth !== $period) {
+                    continue;
+                }
+                $summary = $byUnit[$ret->unit_id] ?? [
+                    'name' => $ret->unit_name, 'orders' => [], 'unpriced' => [], 'amount' => 0,
+                ];
+                $summary['amount'] -= (int) $ret->amount_cents;
+                $byUnit[$ret->unit_id] = $summary;
+            }
+        }
+
         uasort($byUnit, fn ($a, $b) => $b['amount'] <=> $a['amount']);
         $orderCount = array_sum(array_map(fn ($unit) => count($unit['orders']), $byUnit));
         $productCount = count($products);

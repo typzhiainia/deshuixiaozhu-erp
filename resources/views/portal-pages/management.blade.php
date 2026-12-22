@@ -3,6 +3,7 @@ use App\Services\Billing;
 use App\Services\BusinessAnalytics;
 use App\Services\Quantity;
 @endphp
+<div data-pjax-zone="management">
 <div class="page-head">
     <div>
         <h1>经营驾驶舱</h1>
@@ -13,7 +14,6 @@ use App\Services\Quantity;
     </div>
 </div>
 
-<div data-pjax-zone="management">
     <form class="filter toolbar-inline" method="get" action="/admin/management" data-pjax-form>
         <label>统计月份<input name="period" type="month" value="{{ $period }}" required></label>
         <button class="primary">查询</button>
@@ -115,7 +115,7 @@ use App\Services\Quantity;
             <thead><tr><th>月份</th><th>配比销售额</th><th>其中税额</th><th>销售成本</th><th>销售毛利</th><th>库存净损耗</th><th>经营费用</th><th>经营净利</th></tr></thead>
             <tbody>
             @foreach($trend as $m => $row)
-                <tr @if($m === $period) style="background:#f4faf6;font-weight:700" @endif>
+                <tr @if($m === $period) class="current-period-row" @endif>
                     <td>{{ $m }}</td>
                     <td>{{ Billing::show($row['revenue_cents']) }}</td>
                     <td>{{ Billing::show($row['tax_cents']) }}</td>

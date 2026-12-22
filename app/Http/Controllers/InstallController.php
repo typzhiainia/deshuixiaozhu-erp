@@ -29,7 +29,7 @@ class InstallController
         try {
             abort_unless(flock($file, LOCK_EX) && !User::exists(), 404);
             $grant = json_decode(stream_get_contents($file), true);
-            if (($grant['expires'] ?? 0) <= time() || !hash_equals($grant['hash'], hash('sha256',$data['install_code']))) {
+            if (!is_array($grant) || ($grant['expires'] ?? 0) <= time() || !is_string($grant['hash'] ?? null) || !hash_equals($grant['hash'], hash('sha256', $data['install_code']))) {
                 throw ValidationException::withMessages(['install_code'=>'安装码无效或已过期，请在服务器重新生成。']);
             }
             DB::transaction(function () use ($data) {

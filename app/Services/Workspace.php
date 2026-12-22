@@ -21,10 +21,11 @@ class Workspace
             'theme' => $settings['theme_color'] ?? 'emerald',
         ];
 
+        $cutoffTime = (string) ($settings['order_cutoff'] ?: config('procurement.cutoff'));
         if (!$user) {
             return [
                 'unit' => null,
-                'cutoff' => (string) config('procurement.cutoff'),
+                'cutoff' => $cutoffTime,
                 'cutoffEnabled' => Schedule::isCutoffEnabled(),
                 'pending' => 0,
                 'pendingLabel' => '',
@@ -54,7 +55,7 @@ class Workspace
 
         return [
             'unit' => $unit,
-            'cutoff' => (string) config('procurement.cutoff'),
+            'cutoff' => $cutoffTime,
             'cutoffEnabled' => Schedule::isCutoffEnabled(),
             'pending' => $pending,
             'pendingLabel' => $label,

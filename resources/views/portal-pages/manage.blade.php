@@ -14,10 +14,10 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
 </div>
 
 <div class="settings-shortcuts">
-    <a href="#branding"><span class="stat-icon" style="background:#eaf7ee;color:#0b7a3c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-4 4-2-2-7 7"/></svg></span><span>企业信息与 Logo</span><strong>{{ $settings['company_name'] }}</strong></a>
-    <a href="#settings"><span class="stat-icon" style="background:#e8f1ff;color:#1d64c8"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2.8M12 18.7v2.8M2.5 12h2.8M18.7 12h2.8M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></span><span>行业与规则</span><strong>{{ $presets[$settings['industry_preset']]['label'] ?? '通用商贸批发' }}</strong></a>
-    <a href="#units"><span class="stat-icon" style="background:#e4f6ec;color:#0c8a44"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V8.5L12 4l7 4.5V21"/><path d="M9.5 21v-4.5h5V21"/></svg></span><span>客户单位</span><strong>{{ $units->count() }} 家</strong></a>
-    <a href="#products"><span class="stat-icon" style="background:#fff3dd;color:#e8960a"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 8.5 12 3l7.5 5.5V20a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z"/><path d="M9 12h6"/></svg></span><span>商品档案</span><strong>{{ $products->total() }} 种{{ $query || $selectedCategory || $stock ? '符合筛选' : '' }}</strong></a>
+    <a href="#branding"><span class="stat-icon tone-green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-4 4-2-2-7 7"/></svg></span><span>企业信息与 Logo</span><strong>{{ $settings['company_name'] }}</strong></a>
+    <a href="#settings"><span class="stat-icon tone-blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2.8M12 18.7v2.8M2.5 12h2.8M18.7 12h2.8M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></span><span>行业与规则</span><strong>{{ $presets[$settings['industry_preset']]['label'] ?? '通用商贸批发' }}</strong></a>
+    <a href="#units"><span class="stat-icon tone-green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V8.5L12 4l7 4.5V21"/><path d="M9.5 21v-4.5h5V21"/></svg></span><span>客户单位</span><strong>{{ $units->count() }} 家</strong></a>
+    <a href="#products"><span class="stat-icon tone-amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 8.5 12 3l7.5 5.5V20a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z"/><path d="M9 12h6"/></svg></span><span>商品档案</span><strong>{{ $products->total() }} 种{{ $query || $selectedCategory || $stock ? '符合筛选' : '' }}</strong></a>
 </div>
 
 <datalist id="preset-categories">
@@ -43,7 +43,7 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
                 </span>
                 <div>
                     <strong>企业 Logo（同步应用于侧边栏、登录页与浏览器图标）</strong>
-                    <small>支持 PNG / JPG / WebP，建议正方形透明底图标，单张不超过 2MB。</small>
+                    <small>支持 PNG / JPG / WebP，建议正方形透明底图标，单张不超过 2MB，分辨率不超过 2048×2048。</small>
                 </div>
             </div>
             <div class="brand-logo-inputs">
@@ -94,7 +94,7 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
     <header class="panel-head-row">
         <div>
             <h2>行业配置与订货规则</h2>
-            <p class="panel-sub">快速切换行业模板，或精细调整价格展示、截单、税率与默认分类。</p>
+            <p class="panel-sub">快速切换行业模板，或精细调整价格展示、截单时间、税率、效期回溯与默认分类。</p>
         </div>
     </header>
     <form method="post" action="/admin/settings/preset" class="filter" style="margin-bottom:14px" data-confirm="应用行业模板将重置订货端标题、默认分类、费用科目与订货开关（不会删除已有商品与订单），是否继续？">@csrf
@@ -114,20 +114,26 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
         <label class="span">横幅特色标签（逗号分隔，最多 6 个）<input name="catalog_tags" maxlength="200" required value="{{ old('catalog_tags', implode('，', $settings['catalog_tags'])) }}"></label>
         <label>采购端价格显示
             <select name="show_buyer_prices">
-                <option value="1" @selected($settings['show_buyer_prices'])>显示客户执行单价与预估金额（通用批发推荐）</option>
-                <option value="0" @selected(!$settings['show_buyer_prices'])>隐藏价格，仅按数量订货（食堂/团餐推荐）</option>
+                <option value="1" @selected((string) old('show_buyer_prices', $settings['show_buyer_prices'] ? '1' : '0') === '1')>显示客户执行单价与预估金额（通用批发推荐）</option>
+                <option value="0" @selected((string) old('show_buyer_prices', $settings['show_buyer_prices'] ? '1' : '0') === '0')>隐藏价格，仅按数量订货（食堂/团餐推荐）</option>
             </select>
         </label>
-        <label>每日截单限制（截单时间 {{ config('procurement.cutoff') }}）
+        <label>每日截单限制（当前 {{ $settings['order_cutoff'] ?? config('procurement.cutoff') }}）
             <select name="cutoff_enabled">
-                <option value="0" @selected(!$settings['cutoff_enabled'])>不限截单，允许随时下当日及后续订单</option>
-                <option value="1" @selected($settings['cutoff_enabled'])>启用前一日定时截单（生鲜/次日配推荐）</option>
+                <option value="0" @selected((string) old('cutoff_enabled', $settings['cutoff_enabled'] ? '1' : '0') === '0')>不限截单，允许随时下当日及后续订单</option>
+                <option value="1" @selected((string) old('cutoff_enabled', $settings['cutoff_enabled'] ? '1' : '0') === '1')>启用前一日定时截单（生鲜/次日配推荐）</option>
             </select>
+        </label>
+        <label>每日截单时刻
+            <input name="order_cutoff" type="time" required value="{{ old('order_cutoff', $settings['order_cutoff'] ?? config('procurement.cutoff')) }}">
+        </label>
+        <label>临期批次统计回溯天数
+            <input name="batch_lookback_days" type="number" min="30" max="1095" step="1" required value="{{ old('batch_lookback_days', $settings['batch_lookback_days'] ?? 365) }}">
         </label>
         <label>默认交付方式
             <select name="default_fulfillment">
                 @foreach(SystemSettings::FULFILLMENT_METHODS as $mKey => $mLabel)
-                    <option value="{{ $mKey }}" @selected($settings['default_fulfillment'] === $mKey)>{{ $mLabel }}</option>
+                    <option value="{{ $mKey }}" @selected(old('default_fulfillment', $settings['default_fulfillment']) === $mKey)>{{ $mLabel }}</option>
                 @endforeach
             </select>
         </label>
@@ -136,8 +142,8 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
         </label>
         <label>未建账商品交付
             <select name="require_stock_for_delivery">
-                <option value="0" @selected(!($settings['require_stock_for_delivery'] ?? false))>允许交付，出库成本留待补录（默认）</option>
-                <option value="1" @selected($settings['require_stock_for_delivery'] ?? false)>严格模式：未登记入库的商品禁止登记实送</option>
+                <option value="0" @selected((string) old('require_stock_for_delivery', ($settings['require_stock_for_delivery'] ?? false) ? '1' : '0') === '0')>允许交付，出库成本留待补录（默认）</option>
+                <option value="1" @selected((string) old('require_stock_for_delivery', ($settings['require_stock_for_delivery'] ?? false) ? '1' : '0') === '1')>严格模式：未登记入库的商品禁止登记实送</option>
             </select>
         </label>
         <label class="span">商品分类排序（逗号或换行分隔，排在前面的优先展示）
@@ -148,17 +154,17 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
         </label>
         <label>Webhook 消息推送
             <select name="webhook_enabled">
-                <option value="0" @selected(!($settings['webhook_enabled'] ?? false))>关闭</option>
-                <option value="1" @selected($settings['webhook_enabled'] ?? false)>开启（支持企微 / 钉钉 / 飞书）</option>
+                <option value="0" @selected((string) old('webhook_enabled', ($settings['webhook_enabled'] ?? false) ? '1' : '0') === '0')>关闭</option>
+                <option value="1" @selected((string) old('webhook_enabled', ($settings['webhook_enabled'] ?? false) ? '1' : '0') === '1')>开启（支持企微 / 钉钉 / 飞书）</option>
             </select>
         </label>
-        <label class="span">Webhook 群机器人地址（选填）
+        <label class="span">Webhook 群机器人地址（开启推送时必填）
             <input name="webhook_url" type="url" maxlength="300" value="{{ old('webhook_url', $settings['webhook_url'] ?? '') }}" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...">
         </label>
         <div class="end"><button class="primary">保存系统配置</button></div>
     </form>
     @if(!empty($settings['webhook_url']))
-    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid #e5ece8">
+    <div class="settings-inline-actions">
         <form method="post" action="/admin/settings/webhook-test">@csrf
             <button class="button">发送测试消息</button>
         </form>
@@ -372,8 +378,13 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
     @include('pagination', ['pager' => $products])
 </section>
 
+@php
+    $unitFailed = $errors->hasAny(['contact','phone','discount','credit_limit','credit_days','route_name','address']);
+    $staffFailed = $errors->hasAny(['role','unit_id']);
+    $productFailed = $errors->hasAny(['sku','barcode','category','spec','measure','price','tax_rate','safety_stock','default_supplier_id','trace_required','expiry_required','image']);
+@endphp
 <!-- 客户单位抽屉 -->
-<div class="ui-drawer" id="drawer-unit" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-unit-title">
+<div class="ui-drawer" id="drawer-unit" @if($unitFailed) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-unit-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
@@ -381,19 +392,19 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
             <button type="button" class="ui-drawer-close" data-drawer-close aria-label="关闭">×</button>
         </header>
         <form method="post" action="/admin/units" class="ui-drawer-body">@csrf
-            <input type="hidden" name="id" value="">
+            <input type="hidden" name="id" value="{{ $unitFailed ? old('id') : '' }}">
             <div class="ui-drawer-fields">
-                <label>单位名称<input name="name" required maxlength="100"></label>
-                <label>登录账号<input name="username" required maxlength="60" autocomplete="off"></label>
-                <label>联系人<input name="contact" required maxlength="60"></label>
-                <label>联系电话<input name="phone" required maxlength="40"></label>
-                <label>客户价格折扣（%，100 为标准价，95 为 95 折）<input name="discount" type="number" min="1" max="200" step="0.01" value="100"></label>
-                <label>信用额度上限（元，0 为不限）<input name="credit_limit" type="number" min="0" max="9999999.99" step="0.01" value="0"></label>
-                <label>最大授信账期（天，0 为不限）<input name="credit_days" type="number" min="0" max="365" step="1" value="0"></label>
-                <label>配送路线 / 片区（选填）<input name="route_name" maxlength="60" placeholder="如：东线、南线、校园专线"></label>
-                <label>账号状态<select name="active"><option value="1">启用</option><option value="0">停用</option></select></label>
-                <label>收货地址<input name="address" required maxlength="220"></label>
-                <label><span data-pwd-label>初始密码</span><input type="password" name="account_password" minlength="10" maxlength="72" autocomplete="new-password" required></label>
+                <label>单位名称<input name="name" required maxlength="100" value="{{ $unitFailed ? old('name') : '' }}"></label>
+                <label>登录账号<input name="username" required maxlength="60" autocomplete="off" value="{{ $unitFailed ? old('username') : '' }}"></label>
+                <label>联系人<input name="contact" required maxlength="60" value="{{ $unitFailed ? old('contact') : '' }}"></label>
+                <label>联系电话<input name="phone" required maxlength="40" value="{{ $unitFailed ? old('phone') : '' }}"></label>
+                <label>客户价格折扣（%，100 为标准价，95 为 95 折）<input name="discount" type="number" min="1" max="200" step="0.01" value="{{ $unitFailed ? old('discount', '100') : '100' }}"></label>
+                <label>信用额度上限（元，0 为不限）<input name="credit_limit" type="number" min="0" max="9999999.99" step="0.01" value="{{ $unitFailed ? old('credit_limit', '0') : '0' }}"></label>
+                <label>最大授信账期（天，0 为不限）<input name="credit_days" type="number" min="0" max="365" step="1" value="{{ $unitFailed ? old('credit_days', '0') : '0' }}"></label>
+                <label>配送路线 / 片区（选填）<input name="route_name" maxlength="60" placeholder="如：东线、南线、校园专线" value="{{ $unitFailed ? old('route_name') : '' }}"></label>
+                <label>账号状态<select name="active"><option value="1" @selected(!$unitFailed || (string) old('active', '1') === '1')>启用</option><option value="0" @selected($unitFailed && (string) old('active') === '0')>停用</option></select></label>
+                <label>收货地址<input name="address" required maxlength="220" value="{{ $unitFailed ? old('address') : '' }}"></label>
+                <label><span data-pwd-label>初始密码</span><input type="password" name="account_password" minlength="10" maxlength="72" autocomplete="new-password" @if(!$unitFailed || !old('id')) required @endif></label>
             </div>
             <footer class="ui-drawer-foot">
                 <button type="button" class="button" data-drawer-close>取消</button>
@@ -404,24 +415,24 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
 </div>
 
 <!-- 岗位账号抽屉 -->
-<div class="ui-drawer" id="drawer-staff" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-staff-title">
+<div class="ui-drawer" id="drawer-staff" @if($staffFailed) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-staff-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
             <h3 id="drawer-staff-title">新增岗位账号</h3>
             <button type="button" class="ui-drawer-close" data-drawer-close aria-label="关闭">×</button>
         </header>
-        <form method="post" action="/admin/staff" class="ui-drawer-body">@csrf
-            <input type="hidden" name="id" value="">
+        <form method="post" action="/admin/staff" class="ui-drawer-body" data-staff-form>@csrf
+            <input type="hidden" name="id" value="{{ $staffFailed ? old('id') : '' }}">
             <input type="hidden" name="role" data-shadow="role" disabled>
             <input type="hidden" name="unit_id" data-shadow="unit_id" disabled>
             <div class="ui-drawer-fields">
-                <label>岗位<select name="role">@foreach(\App\Models\User::STAFF_ROLES as $value=>$label)<option value="{{ $value }}">{{ $label }}</option>@endforeach</select></label>
-                <label>所属采购单位（单位财务必选）<select name="unit_id"><option value="">请选择</option>@foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach</select></label>
-                <label>姓名<input name="name" required maxlength="60"></label>
-                <label>登录账号<input name="username" required maxlength="60" autocomplete="off"></label>
-                <label><span data-pwd-label>初始密码</span><input name="account_password" type="password" minlength="10" maxlength="72" autocomplete="new-password" required></label>
-                <label>账号状态<select name="active"><option value="1">启用</option><option value="0">停用</option></select></label>
+                <label>岗位<select name="role" data-staff-role>@foreach(\App\Models\User::STAFF_ROLES as $value=>$label)<option value="{{ $value }}" @selected($staffFailed && old('role') === $value)>{{ $label }}</option>@endforeach</select></label>
+                <label>所属采购单位（单位财务必选）<select name="unit_id" data-staff-unit><option value="">请选择</option>@foreach($units as $unit)<option value="{{ $unit->id }}" @selected($staffFailed && (string) old('unit_id') === (string) $unit->id)>{{ $unit->name }}</option>@endforeach</select></label>
+                <label>姓名<input name="name" required maxlength="60" value="{{ $staffFailed ? old('name') : '' }}"></label>
+                <label>登录账号<input name="username" required maxlength="60" autocomplete="off" value="{{ $staffFailed ? old('username') : '' }}"></label>
+                <label><span data-pwd-label>初始密码</span><input name="account_password" type="password" minlength="10" maxlength="72" autocomplete="new-password" @if(!$staffFailed || !old('id')) required @endif></label>
+                <label>账号状态<select name="active"><option value="1" @selected(!$staffFailed || (string) old('active', '1') === '1')>启用</option><option value="0" @selected($staffFailed && (string) old('active') === '0')>停用</option></select></label>
             </div>
             <footer class="ui-drawer-foot">
                 <button type="button" class="button" data-drawer-close>取消</button>
@@ -430,9 +441,23 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
         </form>
     </div>
 </div>
+<script>
+(() => {
+    const form = document.querySelector('[data-staff-form]');
+    if (!form) return;
+    const roleSel = form.querySelector('[data-staff-role]');
+    const unitSel = form.querySelector('[data-staff-unit]');
+    function syncUnitRequired() {
+        const isUnitFinance = roleSel?.value === 'unit_finance';
+        if (unitSel && !unitSel.disabled) unitSel.required = isUnitFinance;
+    }
+    roleSel?.addEventListener('change', syncUnitRequired);
+    syncUnitRequired();
+})();
+</script>
 
 <!-- 商品抽屉 -->
-<div class="ui-drawer" id="drawer-product" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-product-title">
+<div class="ui-drawer" id="drawer-product" @if($productFailed) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-product-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel" style="width:min(540px,100vw)">
         <header class="ui-drawer-head">
@@ -440,39 +465,39 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
             <button type="button" class="ui-drawer-close" data-drawer-close aria-label="关闭">×</button>
         </header>
         <form method="post" action="/admin/products" class="ui-drawer-body" enctype="multipart/form-data">@csrf
-            <input type="hidden" name="id" value="">
+            <input type="hidden" name="id" value="{{ $productFailed ? old('id') : '' }}">
             <div class="ui-drawer-fields">
-                <label>商品名称<input name="name" maxlength="80" required></label>
+                <label>商品名称<input name="name" maxlength="80" required value="{{ $productFailed ? old('name') : '' }}"></label>
                 <div class="drawer-two-col">
-                    <label>商品编码（SKU）<input name="sku" maxlength="40" placeholder="如：SKU-1001"></label>
-                    <label>商品条形码<input name="barcode" maxlength="40" placeholder="支持扫码"></label>
+                    <label>商品编码（SKU）<input name="sku" maxlength="40" placeholder="如：SKU-1001" value="{{ $productFailed ? old('sku') : '' }}"></label>
+                    <label>商品条形码<input name="barcode" maxlength="40" placeholder="支持扫码" value="{{ $productFailed ? old('barcode') : '' }}"></label>
                 </div>
                 <div class="drawer-two-col">
-                    <label>分类<input name="category" maxlength="40" list="preset-categories" required></label>
-                    <label>计量单位<input name="measure" maxlength="12" required placeholder="斤 / 箱 / 袋"></label>
+                    <label>分类<input name="category" maxlength="40" list="preset-categories" required value="{{ $productFailed ? old('category') : '' }}"></label>
+                    <label>计量单位<input name="measure" maxlength="12" required placeholder="斤 / 箱 / 袋" value="{{ $productFailed ? old('measure') : '' }}"></label>
                 </div>
-                <label>规格型号<input name="spec" maxlength="80" required placeholder="如：500g/份 或 净菜箱装"></label>
+                <label>规格型号<input name="spec" maxlength="80" required placeholder="如：500g/份 或 净菜箱装" value="{{ $productFailed ? old('spec') : '' }}"></label>
                 <div class="drawer-two-col">
-                    <label>含税单价（元，留空待定价）<input name="price" type="number" min="0" max="999999.99" step="0.01" placeholder="留空表示待定价"></label>
-                    <label>税率（%）<input name="tax_rate" type="number" min="0" max="100" step="0.01" value="{{ $defaultTax }}"></label>
+                    <label>含税单价（元，留空待定价）<input name="price" type="number" min="0" max="999999.99" step="0.01" placeholder="留空表示待定价" value="{{ $productFailed ? old('price') : '' }}"></label>
+                    <label>税率（%）<input name="tax_rate" type="number" min="0" max="100" step="0.01" value="{{ $productFailed ? old('tax_rate', $defaultTax) : $defaultTax }}"></label>
                 </div>
                 <div class="drawer-two-col">
-                    <label>安全库存（低于此值预警）<input name="safety_stock" type="number" min="0" max="999999.99" step="0.01" placeholder="0 表示不预警"></label>
+                    <label>安全库存（低于此值预警）<input name="safety_stock" type="number" min="0" max="999999.99" step="0.01" placeholder="0 表示不预警" value="{{ $productFailed ? old('safety_stock') : '' }}"></label>
                     <label>默认供应商（选填）<select name="default_supplier_id"><option value="">未绑定供应商</option>
-                        @foreach(($suppliers ?? collect()) as $sup)<option value="{{ $sup->id }}">{{ $sup->name }}{{ $sup->active ? '' : '（已停用）' }}</option>@endforeach
+                        @foreach(($suppliers ?? collect()) as $sup)<option value="{{ $sup->id }}" @selected($productFailed && (string) old('default_supplier_id') === (string) $sup->id)>{{ $sup->name }}{{ $sup->active ? '' : '（已停用）' }}</option>@endforeach
                     </select></label>
                 </div>
                 <div class="drawer-two-col">
-                    <label>可订状态<select name="active"><option value="1">可订</option><option value="0">下架</option></select></label>
-                    <label>批次追溯<select name="trace_required"><option value="0">按需登记</option><option value="1">实送时必填</option></select></label>
+                    <label>可订状态<select name="active"><option value="1" @selected(!$productFailed || (string) old('active', '1') === '1')>可订</option><option value="0" @selected($productFailed && (string) old('active') === '0')>下架</option></select></label>
+                    <label>批次追溯<select name="trace_required"><option value="0" @selected(!$productFailed || (string) old('trace_required', '0') === '0')>按需登记</option><option value="1" @selected($productFailed && (string) old('trace_required') === '1')>实送时必填</option></select></label>
                 </div>
-                <label>效期 / 保质期管理<select name="expiry_required"><option value="0">不限效期（批次有效期选填）</option><option value="1">必填效期（食品/医用等有保质期）</option></select></label>
+                <label>效期 / 保质期管理<select name="expiry_required"><option value="0" @selected(!$productFailed || (string) old('expiry_required', '0') === '0')>不限效期（批次有效期选填）</option><option value="1" @selected($productFailed && (string) old('expiry_required') === '1')>必填效期（食品/医用等有保质期）</option></select></label>
                 <div class="image-field" data-image-field>
                     <label>商品图片
                         <input type="file" name="image" accept="image/jpeg,image/png,image/webp" data-image-input>
                     </label>
                     <input type="hidden" name="remove_image" value="0" data-image-remove-input>
-                    <small data-image-status>JPG、PNG 或 WebP，最大 {{ rtrim(rtrim(number_format(min(5, \Illuminate\Http\UploadedFile::getMaxFilesize() / 1048576), 2, '.', ''), '0'), '.') }} MB，选图后可在线裁剪、旋转并自动压缩。</small>
+                    <small data-image-status>JPG、PNG 或 WebP，最大 {{ rtrim(rtrim(number_format(min(5, \Illuminate\Http\UploadedFile::getMaxFilesize() / 1048576), 2, '.', ''), '0'), '.') }} MB，分辨率不超过 4096×4096，选图后可在线裁剪、旋转并自动压缩。</small>
                     <div class="image-preview-row">
                         <img data-image-preview hidden alt="商品图片预览" width="120" height="90">
                         <div class="image-preview-actions">

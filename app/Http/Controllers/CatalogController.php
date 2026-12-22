@@ -97,8 +97,9 @@ class CatalogController
 
     public function productImage(string $file)
     {
-        $extension = pathinfo($file, PATHINFO_EXTENSION);
+        $extension = strtolower(pathinfo($file, PATHINFO_EXTENSION));
         $types = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
+        abort_unless(isset($types[$extension]), 404);
         $disk = Storage::disk('local');
         $path = 'product-images/'.$file;
         abort_unless($disk->exists($path), 404);

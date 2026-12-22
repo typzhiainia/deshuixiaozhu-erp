@@ -155,7 +155,7 @@ class ReturnOrderController
                     $unitCost = $this->weightedAvgCost($product, $lastMove);
                     Inventory::record([
                         'token' => $moveToken,
-                        'kind' => 'gain',
+                        'kind' => 'return_in',
                         'product_id' => $product->id,
                         'quantity' => number_format($qty / 100, 2, '.', ''),
                         'unit_cost' => number_format($unitCost / 100, 2, '.', ''),
@@ -167,7 +167,7 @@ class ReturnOrderController
                         $moveToken = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(md5($data['token'].':loss'), 4));
                         Inventory::record([
                             'token' => $moveToken,
-                            'kind' => 'loss',
+                            'kind' => 'return_loss',
                             'product_id' => $product->id,
                             'quantity' => number_format($qty / 100, 2, '.', ''),
                             'note' => '客户退货报损 '.$number,
@@ -220,7 +220,7 @@ class ReturnOrderController
                         if ($row->disposition === 'restock') {
                             Inventory::record([
                                 'token' => $revToken,
-                                'kind' => 'short',
+                                'kind' => 'return_out',
                                 'product_id' => (int) $row->product_id,
                                 'quantity' => number_format($row->quantity / 100, 2, '.', ''),
                                 'note' => '作废退货回库冲回 '.$row->number,
@@ -233,7 +233,7 @@ class ReturnOrderController
                                 : ($product && $lastMove ? $this->weightedAvgCost($product, $lastMove) : 0);
                             Inventory::record([
                                 'token' => $revToken,
-                                'kind' => 'gain',
+                                'kind' => 'return_in',
                                 'product_id' => (int) $row->product_id,
                                 'quantity' => number_format($row->quantity / 100, 2, '.', ''),
                                 'unit_cost' => number_format($unitCost / 100, 2, '.', ''),
@@ -256,7 +256,7 @@ class ReturnOrderController
     {
         $book = (int) $lastMove->balance;
         if ($book > 0) {
-            return intdiv((int) $lastMove->balance_cents * 100 + intdiv($book, 2), $book);
+            return Inventory::unitCostCents((int) $lastMove->balance_cents, $book);
         }
         return (int) ($lastMove->unit_cost_cents
             ?? DB::table('stock_movements')

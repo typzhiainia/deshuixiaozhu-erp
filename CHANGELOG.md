@@ -2,11 +2,18 @@
 
 [返回项目介绍](README.md) · [安装与升级](GUIDE.md) · [GitHub 发行版本](https://github.com/typzhiainia/deshuixiaozhu-erp/releases)
 
-当前开发版本为 **V1.4.2**。
+当前开发版本为 **V1.4.3**。
 
 日常修复、功能优化和小幅新增只递增末位版本号，例如 V1.3.1 → V1.3.2 → V1.3.3。重大更新再调整次版本号或主版本号。
 
 ## 版本记录
+
+### V1.4.3 · 全面审计修复、数据完整性、安全与前端体验加固
+
+- [x] **后端数据完整性与财务口径**：新增 `Money::parse()` 与 `Money::escapeLike()`；库存流水新增 `return_in` / `return_out` / `return_loss` 专属类型（不再污染损耗报表），`Inventory::unitCostCents()` 防整数溢出；进销存总览与采购统计同步扣减未作废退货单；`Statements::reopen()` 拦截存在待核销水单的对账单并记录清理水单审计日志；`FulfillmentController::deliver()` 统一先锁客户/结算主体再锁订单避免死锁；`Supplier::batch()` 限制补送单批次数量上限，`removeBatch()` 提交后清理孤儿 PDF，`editableOrder()` 拦截已交付订单；`StaffController::batchAssign()` 修复 `fulfillment_method` 字段；`DeliveryPrintController` 移除只读 `preview()` 事务锁并返回 `confirm()` 实际更新笔数；`InvoiceController` 支持转义部分票号检索并排除已取消订单；`PurchasePlanController` 补齐 403 守卫并统一交期计算。
+- [x] **导入、导出与可配置规则**：`Workbook` 新增 `MAX_COLUMNS = 128` 防 OOM、跳过 `<rPh>` 注音文本、科学计数法展开、UTF-16LE/BE CSV 解码及临时文件异常清理；商品批量导入保留缺失列原值（不误清空单价/不误启停用）、跨键重复检测、大小写不敏感匹配与确定性加锁；合同价导入支持大小写不敏感匹配并记录变更样本；`SystemSettings` 新增 `order_cutoff`（每日截单时刻）与 `batch_lookback_days`（临期批次统计回溯天数）并接入后台设置界面；新增 `operation_logs` 组合与时间索引迁移。
+- [x] **安全、API 与升级发布加固**：`WebhookNotifier` 拦截 IPv4 映射 IPv6 / CGNAT / 基准测试网段 / IPv6 ULA 并通过 `CURLOPT_RESOLVE` 绑定解析 IP 防 DNS 重绑定，异常脱敏；开放 API 列表端点全部补齐 `page` / `per_page` 分页及 `meta`；`RequireRole` 与 `public/.htaccess` 增加 `X-Frame-Options`、`Referrer-Policy`、`Permissions-Policy` 安全响应头；`InstallController` 防损坏密钥报错，`install.key` 原子 `0600` 写入；`Release::ROOT_FILES` 纳入 `public/manifest.webmanifest` 与 `public/robots.txt`；`Updater` 校验 file 缓存/会话驱动、扩展跨版本升级快照表范围并修复端口与文件句柄防护；`Backup` 补充 `--default-character-set=utf8mb4`；`release.yml` 增加并发取消防重复打包。
+- [x] **前端交互、PJAX、深色模式与模板修复**：修复配送列表批量操作按钮文案被误覆盖的严重 bug，补充 `formmethod="post"` 防连点与空选清理 `submitting`、toast 提示替代 `alert()`、`openDrawer` 兼容 `RadioNodeList`、趋势图 Tooltip 去 `innerHTML` 防 XSS、盘点无效输入清理旧徽章、PJAX 切换后重新同步打印勾选；将 `order-list` / `accounts` / `finance` / `inventory` / `management` / `invoices` 的页头与相关抽屉纳入 `[data-pjax-zone]`；完善深色模式覆盖、修正各主题链接对比度与未作用域祖母绿样式泄漏、排除移动端卡片表格首列 sticky 并设置移动端输入框 `16px` 防 iOS 放大；清理视图内联浅色样式并删除 5 个未引用旧局部模板；补齐抽屉 `old()` 回显与校验失败自动展开、`dashboard` 空趋势与图标兜底、动态 `theme-color`；静态资源更新为 `app.css?v=36`、`app.js?v=25`。
 
 ### V1.4.2 · 账务口径闭环、安全加固与性能优化
 

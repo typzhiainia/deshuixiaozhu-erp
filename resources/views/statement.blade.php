@@ -70,15 +70,15 @@
     @elseif($canManageStatement)
         <h2>关联统一发票</h2>
         <form method="post" action="/admin/statements/{{ $statement->id }}/invoice" enctype="multipart/form-data" class="form-grid">@csrf
-            <label>发票号<input name="number" maxlength="80" required></label>
+            <label>发票号<input name="number" maxlength="80" value="{{ old('number') }}" required></label>
             <label>票面金额（元）<input name="amount" type="number" step="0.01" min="0" value="{{ old('amount', number_format($amount/100, 2, '.', '')) }}" required></label>
             <label>发票 PDF<input name="pdf" type="file" accept="application/pdf" required></label>
             <div><button class="primary">关联发票</button></div>
         </form>
         @if($receipts->whereNull('voided_at')->isEmpty())
         <hr>
-        <form method="post" action="/admin/statements/{{ $statement->id }}/reopen" class="filter">@csrf
-            <label>重新打开原因<input name="reason" maxlength="200" required></label>
+        <form method="post" action="/admin/statements/{{ $statement->id }}/reopen" class="filter" data-confirm="确定重新打开该账期？">@csrf
+            <label>重新打开原因<input name="reason" maxlength="200" value="{{ old('reason') }}" required></label>
             <button class="button">重新打开账期</button>
         </form>
         @endif
@@ -98,16 +98,16 @@
 <form method="post" action="/admin/receipts" class="filter">@csrf
 <input type="hidden" name="statement_id" value="{{ $statement->id }}">
 <input type="hidden" name="period" value="{{ $period }}">
-<input type="hidden" name="token" value="{{ \Illuminate\Support\Str::uuid() }}">
-<label>本次线下到账（元）<input name="amount" type="number" step="0.01" min="0" required></label>
-<label>抹零（元，可选）<input name="write_off" type="number" step="0.01" min="0" placeholder="0.00"></label>
-<label>备注<input name="note" maxlength="200"></label><button class="primary">登记到账</button>
+<input type="hidden" name="token" value="{{ old('token', \Illuminate\Support\Str::uuid()) }}">
+<label>本次线下到账（元）<input name="amount" type="number" step="0.01" min="0" value="{{ old('amount') }}" required></label>
+<label>抹零（元，可选）<input name="write_off" type="number" step="0.01" min="0" value="{{ old('write_off') }}" placeholder="0.00"></label>
+<label>备注<input name="note" maxlength="200" value="{{ old('note') }}"></label><button class="primary">登记到账</button>
 </form>
 @elseif(auth()->user()?->role === 'unit_finance' && $statement)
 <form method="post" action="/invoices/statements/{{ $statement->id }}/proof" enctype="multipart/form-data" class="filter" style="margin-top:10px">@csrf
-    <label>转账金额（元）<input name="amount" type="number" step="0.01" min="0.01" value="{{ number_format(max(0, $amount - $paid) / 100, 2, '.', '') }}" required></label>
+    <label>转账金额（元）<input name="amount" type="number" step="0.01" min="0.01" value="{{ old('amount', number_format(max(0, $amount - $paid) / 100, 2, '.', '')) }}" required></label>
     <label>转账水单照片<input name="proof" type="file" accept="image/jpeg,image/png,image/webp" required></label>
-    <label>备注<input name="note" maxlength="200" placeholder="如：对公尾号8888"></label>
+    <label>备注<input name="note" maxlength="200" value="{{ old('note') }}" placeholder="如：对公尾号8888"></label>
     <button class="primary">上传转账凭证</button>
 </form>
 @endif
@@ -115,7 +115,7 @@
 <div>{{ $receipt->created_at }} · {{ \App\Services\Billing::show($receipt->amount_cents) }}@if(($receipt->write_off_cents ?? 0) > 0)（抹零 {{ \App\Services\Billing::show($receipt->write_off_cents) }}）@endif · {{ $receipt->note }}
 @if($receipt->voided_at) · 已作废
 @elseif($canManageStatement)
-<form method="post" action="/admin/receipts/{{ $receipt->id }}/void" class="filter">@csrf
+<form method="post" action="/admin/receipts/{{ $receipt->id }}/void" class="filter" data-confirm="确定作废这笔收款记录？">@csrf
 <label>作废原因<input name="reason" required maxlength="200"></label><button class="danger">作废</button>
 </form>
 @endif</div>

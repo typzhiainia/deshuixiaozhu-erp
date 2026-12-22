@@ -73,6 +73,24 @@ class InventoryController
             $cost += $line->cost_cents;
         }
 
+        if (\Illuminate\Support\Facades\Schema::hasTable('return_orders')) {
+            $returns = DB::table('return_orders as r')
+                ->leftJoin('products as p', 'p.id', '=', 'r.product_id')
+                ->whereNull('r.voided_at')
+                ->where('r.occurred_on', '>=', $start->toDateString())
+                ->where('r.occurred_on', '<', $end->toDateString())
+                ->when($selected, fn ($q) => $q->where('r.product_id', $selected))
+                ->select('r.amount_cents', 'p.tax_rate_bp')
+                ->cursor();
+            foreach ($returns as $ret) {
+                $gross = (int) $ret->amount_cents;
+                [$net, $tax] = Billing::splitTax($gross, (int) ($ret->tax_rate_bp ?? 0));
+                $revenue -= $gross;
+                $netRevenue -= $net;
+                $taxAmount -= $tax;
+            }
+        }
+
         $shrinkage = -(int) DB::table('stock_movements')
             ->where('created_at', '>=', $start)->where('created_at', '<', $end)
             ->when($selected, fn ($q) => $q->where('product_id', $selected))

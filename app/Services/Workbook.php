@@ -10,39 +10,54 @@ class Workbook
     private const MAX_FILE_BYTES = 5 * 1024 * 1024;
     private const MAX_XML_BYTES = 8 * 1024 * 1024;
     private const MAX_ROWS = 2000;
+    private const MAX_COLUMNS = 128;
 
     public static function make(array $sheets): string
     {
-        $path=tempnam(storage_path('app'),'xlsx-');
-        $zip=new ZipArchive;
-        if ($zip->open($path,ZipArchive::OVERWRITE)!==true) throw new \RuntimeException('无法创建工作簿。');
-        $m='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
-        $r='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-        $p='http://schemas.openxmlformats.org/package/2006/relationships';
-        $types='<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>';
-        $links=$names='';
-        $i=0;
-        foreach ($sheets as $name=>$rows) {
-            $i++;
-            $types.='<Override PartName="/xl/worksheets/sheet'.$i.'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
-            $links.='<Relationship Id="rId'.$i.'" Type="'.$r.'/worksheet" Target="worksheets/sheet'.$i.'.xml"/>';
-            $names.='<sheet name="'.self::xml($name).'" sheetId="'.$i.'" r:id="rId'.$i.'"/>';
-            $sheet='<worksheet xmlns="'.$m.'"><sheetData>';
-            foreach ($rows as $n=>$row) {
-                $sheet.='<row r="'.($n+1).'">';
-                foreach ($row as $v) {
-                    $sheet.=is_string($v)?'<c t="inlineStr"><is><t xml:space="preserve">'.self::xml($v).'</t></is></c>':'<c><v>'.$v.'</v></c>';
-                }
-                $sheet.='</row>';
-            }
-            $zip->addFromString('xl/worksheets/sheet'.$i.'.xml',$sheet.'</sheetData></worksheet>');
+        $path = tempnam(storage_path('app'), 'xlsx-');
+        if ($path === false) {
+            throw new \RuntimeException('无法创建临时工作簿文件。');
         }
-        $zip->addFromString('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'.$types.'</Types>');
-        $zip->addFromString('_rels/.rels','<Relationships xmlns="'.$p.'"><Relationship Id="rId1" Type="'.$r.'/officeDocument" Target="xl/workbook.xml"/></Relationships>');
-        $zip->addFromString('xl/_rels/workbook.xml.rels','<Relationships xmlns="'.$p.'">'.$links.'</Relationships>');
-        $zip->addFromString('xl/workbook.xml','<workbook xmlns="'.$m.'" xmlns:r="'.$r.'"><sheets>'.$names.'</sheets></workbook>');
-        if (!$zip->close()) throw new \RuntimeException('无法保存工作簿。');
-        return $path;
+        try {
+            $zip = new ZipArchive;
+            if ($zip->open($path, ZipArchive::OVERWRITE) !== true) {
+                throw new \RuntimeException('无法创建工作簿。');
+            }
+            $m = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+            $r = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+            $p = 'http://schemas.openxmlformats.org/package/2006/relationships';
+            $types = '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>';
+            $links = $names = '';
+            $i = 0;
+            foreach ($sheets as $name => $rows) {
+                $i++;
+                $types .= '<Override PartName="/xl/worksheets/sheet'.$i.'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
+                $links .= '<Relationship Id="rId'.$i.'" Type="'.$r.'/worksheet" Target="worksheets/sheet'.$i.'.xml"/>';
+                $names .= '<sheet name="'.self::xml($name).'" sheetId="'.$i.'" r:id="rId'.$i.'"/>';
+                $sheet = '<worksheet xmlns="'.$m.'"><sheetData>';
+                foreach ($rows as $n => $row) {
+                    $sheet .= '<row r="'.($n + 1).'">';
+                    foreach ($row as $v) {
+                        $sheet .= is_string($v)
+                            ? '<c t="inlineStr"><is><t xml:space="preserve">'.self::xml($v).'</t></is></c>'
+                            : '<c><v>'.$v.'</v></c>';
+                    }
+                    $sheet .= '</row>';
+                }
+                $zip->addFromString('xl/worksheets/sheet'.$i.'.xml', $sheet.'</sheetData></worksheet>');
+            }
+            $zip->addFromString('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'.$types.'</Types>');
+            $zip->addFromString('_rels/.rels', '<Relationships xmlns="'.$p.'"><Relationship Id="rId1" Type="'.$r.'/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+            $zip->addFromString('xl/_rels/workbook.xml.rels', '<Relationships xmlns="'.$p.'">'.$links.'</Relationships>');
+            $zip->addFromString('xl/workbook.xml', '<workbook xmlns="'.$m.'" xmlns:r="'.$r.'"><sheets>'.$names.'</sheets></workbook>');
+            if (!$zip->close()) {
+                throw new \RuntimeException('无法保存工作簿。');
+            }
+            return $path;
+        } catch (\Throwable $e) {
+            @unlink($path);
+            throw $e;
+        }
     }
 
     /** @return list<list<string>> */
@@ -78,13 +93,7 @@ class Workbook
                 $sst = self::loadXmlEntry($zip, 'xl/sharedStrings.xml');
                 foreach ($sst->getElementsByTagName('*') as $node) {
                     if ($node->localName !== 'si') continue;
-                    $text = '';
-                    foreach ($node->getElementsByTagName('*') as $child) {
-                        if ($child->localName === 't') {
-                            $text .= $child->textContent;
-                        }
-                    }
-                    $sharedStrings[] = $text;
+                    $sharedStrings[] = self::extractTextSkippingRuby($node);
                 }
             }
 
@@ -106,6 +115,9 @@ class Workbook
                     } else {
                         $col = $nextCol;
                     }
+                    if ($col < 0 || $col >= self::MAX_COLUMNS) {
+                        throw ValidationException::withMessages(['file' => '表格列数超出限制（最多支持 '.self::MAX_COLUMNS.' 列）。']);
+                    }
                     while (count($row) < $col) {
                         $row[] = '';
                     }
@@ -118,6 +130,25 @@ class Workbook
         } finally {
             $zip->close();
         }
+    }
+
+    private static function extractTextSkippingRuby(\DOMNode $container): string
+    {
+        $text = '';
+        foreach ($container->childNodes as $child) {
+            if (!$child instanceof DOMElement) {
+                continue;
+            }
+            if ($child->localName === 'rPh' || $child->localName === 'phoneticPr') {
+                continue;
+            }
+            if ($child->localName === 't') {
+                $text .= $child->textContent;
+            } elseif ($child->hasChildNodes()) {
+                $text .= self::extractTextSkippingRuby($child);
+            }
+        }
+        return $text;
     }
 
     private static function loadXmlEntry(ZipArchive $zip, string $entry): DOMDocument
@@ -173,8 +204,11 @@ class Workbook
 
     private static function columnIndex(string $letters): int
     {
-        $index = 0;
         $len = strlen($letters);
+        if ($len > 3) {
+            return self::MAX_COLUMNS;
+        }
+        $index = 0;
         for ($i = 0; $i < $len; $i++) {
             $index = $index * 26 + (ord($letters[$i]) - ord('A') + 1);
         }
@@ -185,13 +219,7 @@ class Workbook
     {
         $type = $cell->getAttribute('t');
         if ($type === 'inlineStr') {
-            $text = '';
-            foreach ($cell->getElementsByTagName('*') as $node) {
-                if ($node->localName === 't') {
-                    $text .= $node->textContent;
-                }
-            }
-            return $text;
+            return self::extractTextSkippingRuby($cell);
         }
         $raw = '';
         foreach ($cell->childNodes as $child) {
@@ -205,6 +233,21 @@ class Workbook
         }
         if ($type === 'b') {
             return trim($raw) === '1' ? '1' : '0';
+        }
+        if (($type === '' || $type === 'n') && preg_match('/^(-?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/', trim($raw), $m)) {
+            $exp = (int) $m[4];
+            if (abs($exp) <= 30) {
+                $digits = $m[2].($m[3] ?? '');
+                $pointPos = strlen($m[2]) + $exp;
+                if ($pointPos <= 0) {
+                    $num = '0.'.str_repeat('0', -$pointPos).$digits;
+                } elseif ($pointPos >= strlen($digits)) {
+                    $num = $digits.str_repeat('0', $pointPos - strlen($digits));
+                } else {
+                    $num = substr($digits, 0, $pointPos).'.'.substr($digits, $pointPos);
+                }
+                return $m[1].(str_contains($num, '.') ? rtrim(rtrim($num, '0'), '.') : $num);
+            }
         }
         if (($type === '' || $type === 'n') && preg_match('/^-?\d+\.\d{7,}$/', $raw)) {
             return rtrim(rtrim(number_format((float) $raw, 6, '.', ''), '0'), '.');
@@ -221,6 +264,12 @@ class Workbook
         }
         if (str_starts_with($raw, "\xEF\xBB\xBF")) {
             $raw = substr($raw, 3);
+        } elseif (str_starts_with($raw, "\xFF\xFE")) {
+            $converted = mb_convert_encoding(substr($raw, 2), 'UTF-8', 'UTF-16LE');
+            $raw = is_string($converted) ? $converted : $raw;
+        } elseif (str_starts_with($raw, "\xFE\xFF")) {
+            $converted = mb_convert_encoding(substr($raw, 2), 'UTF-8', 'UTF-16BE');
+            $raw = is_string($converted) ? $converted : $raw;
         } elseif (!mb_check_encoding($raw, 'UTF-8')) {
             $converted = mb_convert_encoding($raw, 'UTF-8', 'GB18030');
             if (is_string($converted)) {

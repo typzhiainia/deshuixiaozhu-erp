@@ -7,6 +7,7 @@ $tabs = [
     'expenses' => '费用管理',
 ];
 @endphp
+<div data-pjax-zone="finance">
 <div class="page-head">
     <div>
         <h1>应付及费用</h1>
@@ -26,7 +27,6 @@ $tabs = [
     </div>
 </div>
 
-<div data-pjax-zone="finance">
     <nav class="supplier-tabs" aria-label="应付及费用模块">
         @foreach($tabs as $key => $label)
             <a href="/admin/finance?tab={{ $key }}&period={{ $period }}" data-pjax @if($activeTab === $key) aria-current="page" @endif>
@@ -215,7 +215,7 @@ $tabs = [
                         <tr><td colspan="9">暂无往来账款记录。</td></tr>
                     @endforelse
                     @if($section['data']['rows'])
-                        <tr style="background:#f5faf6;font-weight:700">
+                        <tr class="current-period-row">
                             <td>合计</td>
                             <td>{{ Billing::show($t['total_due']) }}</td>
                             <td>{{ Billing::show($t['total_paid']) }}</td>
@@ -296,10 +296,9 @@ $tabs = [
             @include('pagination', ['pager' => $expenses])
         </section>
     @endif
-</div>
 
 @if($suppliers->isNotEmpty())
-<div class="ui-drawer" id="drawer-supplier-payment" @if($activeTab === 'payables' && $errors->any()) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-sp-title">
+<div class="ui-drawer" id="drawer-supplier-payment" @if($activeTab === 'payables' && $errors->hasAny(['supplier_id','paid_on','amount','method','period','note'])) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-sp-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
@@ -329,7 +328,7 @@ $tabs = [
 </div>
 @endif
 
-<div class="ui-drawer" id="drawer-expense" @if($activeTab === 'expenses' && $errors->any()) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-exp-title">
+<div class="ui-drawer" id="drawer-expense" @if($activeTab === 'expenses' && $errors->hasAny(['category','occurred_on','amount','payee','note'])) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-exp-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
@@ -353,6 +352,7 @@ $tabs = [
             </footer>
         </form>
     </div>
+</div>
 </div>
 
 <div class="ui-drawer" id="drawer-void-finance" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-vf-title">

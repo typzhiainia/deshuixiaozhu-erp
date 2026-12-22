@@ -53,7 +53,7 @@ class Updater
         $db = DB::connection();
         $mysql = $db->getDriverName()==='mysql';
         $finder = new ExecutableFinder();
-        $assets = storage_path('app/private');
+        $assets = config('filesystems.disks.local.root');
         $size = is_dir($assets) ? array_sum(array_map(fn($f)=>$f->getSize(),File::allFiles($assets,true))) : 0;
         $dbSize = $mysql ? (int)DB::selectOne('SELECT SUM(data_length+index_length) AS total FROM information_schema.tables WHERE table_schema=DATABASE()')->total
             : (int) @filesize($db->getDatabaseName());
@@ -64,7 +64,8 @@ class Updater
         return [
             'PHP 8.3+、ZIP 与进程支持'=>PHP_VERSION_ID>=80300 && extension_loaded('zip') && function_exists('proc_open'),
             '独立版本目录与 current 链接'=>$active && is_writable($root) && is_writable("$root/releases"),
-            '运行目录与配置'=>is_writable(storage_path()) && is_writable(storage_path('updates')) && is_readable(base_path('.env')) && $sameOwner && !app()->configurationIsCached(),
+            '运行目录与配置'=>is_writable(storage_path()) && is_writable(storage_path('updates')) && is_readable(base_path('.env')) && $sameOwner && !app()->configurationIsCached()
+                && config('session.driver') === 'file' && config('cache.default') === 'file',
             '数据库备份与恢复工具'=>!$db->getConfig('url') && ($mysql ? ($finder->find('mysql') && $finder->find('mysqldump')) :
                 ($db->getDriverName()==='sqlite' && is_file($db->getDatabaseName()))),
             '备份与解压空间'=>$active && disk_free_space($root)>1342177280+4*($dbSize+$size)
@@ -100,14 +101,35 @@ class Updater
         }
     }
 
-    public static function snapshot(): array
+    public static function snapshot(?array $keys = null): array
     {
+        $tables = [
+            'users','units','products','orders','order_lines','stock_movements','statements',
+            'invoices','receipts','expenses','supplier_payments',
+            'billing_entities','upstream_suppliers','delivery_sites','contract_prices',
+            'delivery_batches','purchase_plans','settings','container_movements',
+            'return_orders','supplier_certificates','payment_proofs','api_tokens',
+        ];
+        $sums = [
+            'receipts' => 'amount_cents',
+            'receipts.write_off_cents' => ['receipts', 'write_off_cents'],
+            'statements' => 'amount_cents',
+            'stock_movements' => 'value_cents',
+            'return_orders' => 'amount_cents',
+        ];
         $counts = [];
-        foreach (['users','units','products','orders','order_lines','stock_movements','statements','invoices','receipts','expenses','supplier_payments'] as $table) {
-            $counts[$table] = DB::table($table)->count();
+        $schema = \Illuminate\Support\Facades\Schema::class;
+        foreach ($tables as $table) {
+            if (($keys === null || in_array($table, $keys, true)) && $schema::hasTable($table)) {
+                $counts[$table] = DB::table($table)->count();
+            }
         }
-        foreach (['receipts'=>'amount_cents','statements'=>'amount_cents','stock_movements'=>'value_cents'] as $table=>$field) {
-            $counts[$table.'.'.$field] = (string)DB::table($table)->sum($field);
+        foreach ($sums as $k => $spec) {
+            [$table, $field] = is_array($spec) ? $spec : [$k, $spec];
+            $key = is_array($spec) ? $k : "$table.$field";
+            if (($keys === null || in_array($key, $keys, true)) && $schema::hasTable($table) && $schema::hasColumn($table, $field)) {
+                $counts[$key] = (string)DB::table($table)->sum($field);
+            }
         }
         return $counts;
     }
@@ -125,10 +147,24 @@ class Updater
         DB::statement("CREATE DATABASE `$name` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
         $createdDatabase = $name;
         $args = ['mysql','--no-defaults','--binary-mode','--default-character-set=utf8mb4','--user='.$cfg['username']];
-        if (!empty($cfg['unix_socket'])) $args[] = '--socket='.$cfg['unix_socket'];
-        else array_push($args,'--protocol=TCP','--host='.$cfg['host'],'--port='.$cfg['port']);
+        if (!empty($cfg['unix_socket'])) {
+            $args[] = '--socket='.$cfg['unix_socket'];
+        } else {
+            array_push($args,'--protocol=TCP','--host='.$cfg['host']);
+            if (!empty($cfg['port'])) {
+                $args[] = '--port='.$cfg['port'];
+            }
+        }
         $args[] = $name;
-        (new Process($args,null,['MYSQL_PWD'=>$cfg['password'] ?? ''],fopen("$copy/database.sql",'rb'),3600))->mustRun();
+        $dump = fopen("$copy/database.sql",'rb');
+        if ($dump === false) {
+            throw new RuntimeException('无法读取数据库备份文件。');
+        }
+        try {
+            (new Process($args,null,['MYSQL_PWD'=>$cfg['password'] ?? ''],$dump,3600))->mustRun();
+        } finally {
+            fclose($dump);
+        }
         return $name;
     }
 

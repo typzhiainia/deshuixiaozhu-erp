@@ -9,9 +9,9 @@
 </div>
 
 @if(!empty($newPlainToken))
-<section class="panel" style="border-color:#0b7a3c;background:#e8f5ed">
-    <h2 style="margin:0 0 6px;color:#0b6e35">新创建的 API Token（仅显示这一次，请立即复制保存）</h2>
-    <code style="display:block;padding:10px 12px;background:#fff;border-radius:6px;word-break:break-all;font-size:14px">{{ $newPlainToken }}</code>
+<section class="panel token-reveal-panel">
+    <h2>新创建的 API Token（仅显示这一次，请立即复制保存）</h2>
+    <code class="token-reveal-code">{{ $newPlainToken }}</code>
 </section>
 @endif
 
@@ -73,7 +73,7 @@
     </div>
 </section>
 
-<div class="ui-drawer" id="drawer-api-token" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-api-token-title">
+<div class="ui-drawer" id="drawer-api-token" @if($errors->has('name')) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-api-token-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
@@ -82,7 +82,7 @@
         </header>
         <form method="post" action="/admin/api-tokens" class="ui-drawer-body">@csrf
             <div class="ui-drawer-fields">
-                <label>Token 名称<input name="name" maxlength="80" required placeholder="如：BI 看板同步、n8n 自动化"></label>
+                <label>Token 名称<input name="name" maxlength="80" required value="{{ old('name') }}" placeholder="如：BI 看板同步、n8n 自动化"></label>
             </div>
             <footer class="ui-drawer-foot">
                 <button type="button" class="button" data-drawer-close>取消</button>

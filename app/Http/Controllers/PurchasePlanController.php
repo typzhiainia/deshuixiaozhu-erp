@@ -24,16 +24,18 @@ class PurchasePlanController
 
     public function save(Request $request)
     {
+        $unitId = (int) $request->user()->unit_id;
+        $unit = DB::table('units')->find($unitId);
+        abort_unless($unit, 403);
         $data = $request->validate([
             'plan_id' => 'nullable|integer|min:1',
             'plan_name' => 'required|string|max:80',
             'weekday' => 'nullable|integer|between:1,7',
         ]);
         $items = array_filter(Quantity::fromRequest($request));
-        $unitId = (int) $request->user()->unit_id;
-        $unit = DB::table('units')->find($unitId);
         $discountBp = (int) ($unit->discount_bp ?? 10000);
-        $contracts = \App\Services\Pricing::contractsForUnit($unitId, Schedule::firstDay(), array_keys($items));
+        $priceDate = Schedule::nextDeliveryDate($data['weekday'] ?? null);
+        $contracts = \App\Services\Pricing::contractsForUnit($unitId, $priceDate, array_keys($items));
         $products = DB::table('products')->where('active', true)->whereIn('id', array_keys($items))->get(['id', 'price_cents']);
         $available = $products->filter(function ($p) use ($contracts, $discountBp) {
             $contractPrice = $contracts->has($p->id) ? (int) $contracts->get($p->id)->price_cents : null;

@@ -38,7 +38,7 @@ class InvoiceController
         );
         $invoices = DB::query()->fromSub($legacy->unionAll($statements), 'archive')
             ->when($data['period'] ?? null, fn ($q, $period) => $q->where('period', $period))
-            ->when(filled($data['number'] ?? ''), fn ($q) => $q->where('number', $data['number']))
+            ->when(filled($data['number'] ?? ''), fn ($q) => \App\Services\Money::whereContains($q, 'number', trim((string) $data['number'])))
             ->orderByDesc('filed_at')->orderBy('source')->orderByDesc('id')->paginate(20)->withQueryString();
         $invoiceOrders = DB::table('invoice_orders')->join('orders','orders.id','=','invoice_orders.order_id')
             ->whereIn('invoice_id', $invoices->where('source','legacy')->pluck('id'))
@@ -49,6 +49,7 @@ class InvoiceController
             $unitEntities = DB::table('orders as o')
                 ->join('billing_entities as e', 'e.id', '=', 'o.billing_entity_id')
                 ->where('o.unit_id', $request->user()->unit_id)
+                ->where('o.status', '!=', 'cancelled')
                 ->where('o.delivery_date', '>=', $month.'-01')
                 ->where('o.delivery_date', '<', \Illuminate\Support\Carbon::parse($month.'-01')->addMonth()->toDateString())
                 ->distinct()->get(['e.id', 'e.name']);

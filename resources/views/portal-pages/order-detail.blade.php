@@ -142,7 +142,7 @@ use App\Services\SystemSettings;
 @if($role==='admin' && $order->status==='submitted' && !$order->source_order_id)
 <form class="filter cancel-form no-print" method="post" action="/admin/orders/{{ $order->id }}/cancel" data-confirm="确定由后台撤销此订货单？">@csrf
     <input type="hidden" name="version" value="{{ $order->version }}">
-    <label>后台撤单原因<input name="reason" maxlength="200" required placeholder="如：客户电话取消"></label>
+    <label>后台撤单原因<input name="reason" maxlength="200" required value="{{ old('reason') }}" placeholder="如：客户电话取消"></label>
     <button class="danger">后台撤销订单</button>
 </form>
 @endif
@@ -154,7 +154,7 @@ use App\Services\SystemSettings;
     @if(!empty($order->pod_photo))
         <p style="margin:6px 0 12px">
             <a href="/orders/{{ $order->id }}/pod" target="_blank">
-                <img src="/orders/{{ $order->id }}/pod" alt="送货签收照片" style="max-width:280px;max-height:220px;border-radius:8px;border:1px solid #d5e2da;object-fit:cover">
+                <img class="pod-thumb" src="/orders/{{ $order->id }}/pod" alt="送货签收照片">
             </a>
             <br><small class="muted">上传时间：{{ $order->pod_uploaded_at ? substr((string) $order->pod_uploaded_at, 0, 16) : '已留存' }}（点击查看大图）</small>
         </p>

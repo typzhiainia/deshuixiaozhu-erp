@@ -84,23 +84,50 @@ class ApiController
         return $row;
     }
 
+    private function paginateParams(Request $request, int $default = 100, int $max = 500): array
+    {
+        $page = max(1, (int) $request->query('page', 1));
+        $perPage = (int) $request->query('per_page', $default);
+        if ($perPage <= 0) {
+            $perPage = $default;
+        }
+        $perPage = min($perPage, $max);
+        return [$page, $perPage];
+    }
+
+    private function paginateResponse($items, int $total, int $page, int $perPage)
+    {
+        return response()->json([
+            'data' => $items,
+            'meta' => [
+                'page' => $page,
+                'per_page' => $perPage,
+                'total' => $total,
+                'last_page' => max(1, (int) ceil($total / max(1, $perPage))),
+            ],
+        ]);
+    }
+
     public function products(Request $request)
     {
         if (!$this->authorizeBearer($request)) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
+        [$page, $perPage] = $this->paginateParams($request, 200, 500);
         $q = trim((string) $request->query('q', ''));
-        $items = DB::table('products')
+        $query = DB::table('products')
             ->where('active', true)
             ->when($q !== '', fn ($query) => $query->where(function ($sub) use ($q) {
-                $term = '%'.$q.'%';
-                $sub->whereLike('name', $term)->orWhereLike('sku', $term)->orWhereLike('barcode', $term);
-            }))
-            ->orderBy('id')
-            ->limit(500)
+                \App\Services\Money::whereContains($sub, 'name', $q);
+                \App\Services\Money::whereContains($sub, 'sku', $q, 'or');
+                \App\Services\Money::whereContains($sub, 'barcode', $q, 'or');
+            }));
+        $total = (clone $query)->count();
+        $items = $query->orderBy('id')
+            ->forPage($page, $perPage)
             ->get(['id', 'sku', 'barcode', 'name', 'category', 'spec', 'measure', 'price_cents', 'tax_rate_bp', 'safety_stock', 'default_supplier_id']);
 
-        return response()->json(['data' => $items]);
+        return $this->paginateResponse($items, $total, $page, $perPage);
     }
 
     public function units(Request $request)
@@ -108,12 +135,14 @@ class ApiController
         if (!$this->authorizeBearer($request)) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
-        $items = DB::table('units')
-            ->orderBy('id')
-            ->limit(500)
+        [$page, $perPage] = $this->paginateParams($request, 200, 500);
+        $query = DB::table('units');
+        $total = (clone $query)->count();
+        $items = $query->orderBy('id')
+            ->forPage($page, $perPage)
             ->get(['id', 'name', 'contact', 'phone', 'address', 'route_name', 'discount_bp', 'credit_limit_cents', 'credit_days', 'billing_entity_id']);
 
-        return response()->json(['data' => $items]);
+        return $this->paginateResponse($items, $total, $page, $perPage);
     }
 
     public function suppliers(Request $request)
@@ -121,12 +150,14 @@ class ApiController
         if (!$this->authorizeBearer($request)) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
-        $items = DB::table('upstream_suppliers')
-            ->orderBy('id')
-            ->limit(500)
+        [$page, $perPage] = $this->paginateParams($request, 200, 500);
+        $query = DB::table('upstream_suppliers');
+        $total = (clone $query)->count();
+        $items = $query->orderBy('id')
+            ->forPage($page, $perPage)
             ->get(['id', 'name', 'category', 'contact', 'phone', 'active']);
 
-        return response()->json(['data' => $items]);
+        return $this->paginateResponse($items, $total, $page, $perPage);
     }
 
     public function orders(Request $request)
@@ -134,18 +165,20 @@ class ApiController
         if (!$this->authorizeBearer($request)) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
+        [$page, $perPage] = $this->paginateParams($request, 100, 200);
         $day = $request->query('day');
         $status = $request->query('status');
         $unitId = $request->query('unit_id');
-        $items = DB::table('orders')
+        $query = DB::table('orders')
             ->when(is_string($day) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $day), fn ($q) => $q->where('delivery_date', $day))
             ->when(is_string($status) && in_array($status, ['submitted', 'delivered', 'cancelled'], true), fn ($q) => $q->where('status', $status))
-            ->when(is_numeric($unitId), fn ($q) => $q->where('unit_id', (int) $unitId))
-            ->latest('id')
-            ->limit(200)
+            ->when(is_numeric($unitId), fn ($q) => $q->where('unit_id', (int) $unitId));
+        $total = (clone $query)->count();
+        $items = $query->latest('id')
+            ->forPage($page, $perPage)
             ->get(['id', 'number', 'unit_id', 'unit_name', 'delivery_date', 'status', 'dispatched_at', 'delivered_at', 'fulfillment_method', 'carrier', 'tracking_number']);
 
-        return response()->json(['data' => $items]);
+        return $this->paginateResponse($items, $total, $page, $perPage);
     }
 
     public function orderDetail(Request $request, int $id)
@@ -292,14 +325,17 @@ class ApiController
         if (!$this->authorizeBearer($request)) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
+        [$page, $perPage] = $this->paginateParams($request, 200, 500);
         $latest = DB::table('stock_movements')->selectRaw('MAX(id)')->groupBy('product_id');
-        $items = DB::table('stock_movements as m')
+        $query = DB::table('stock_movements as m')
             ->join('products as p', 'p.id', '=', 'm.product_id')
-            ->whereIn('m.id', $latest)
-            ->orderBy('p.id')
+            ->whereIn('m.id', $latest);
+        $total = (clone $query)->count();
+        $items = $query->orderBy('p.id')
+            ->forPage($page, $perPage)
             ->get(['m.product_id', 'p.sku', 'p.name', 'p.measure', 'm.balance', 'm.balance_cents', 'm.created_at as updated_at']);
 
-        return response()->json(['data' => $items]);
+        return $this->paginateResponse($items, $total, $page, $perPage);
     }
 
     public function statements(Request $request)
@@ -307,14 +343,16 @@ class ApiController
         if (!$this->authorizeBearer($request)) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
+        [$page, $perPage] = $this->paginateParams($request, 100, 200);
         $period = $request->query('period');
-        $items = DB::table('statements')
-            ->when(is_string($period) && preg_match('/^\d{4}-\d{2}$/', $period), fn ($q) => $q->where('period', $period))
-            ->latest('id')
-            ->limit(200)
+        $query = DB::table('statements')
+            ->when(is_string($period) && preg_match('/^\d{4}-\d{2}$/', $period), fn ($q) => $q->where('period', $period));
+        $total = (clone $query)->count();
+        $items = $query->latest('id')
+            ->forPage($page, $perPage)
             ->get(['id', 'subject', 'period', 'name', 'amount_cents', 'invoice_number', 'invoice_amount_cents', 'created_at']);
 
-        return response()->json(['data' => $items]);
+        return $this->paginateResponse($items, $total, $page, $perPage);
     }
 
     public function returns(Request $request)
@@ -322,17 +360,19 @@ class ApiController
         if (!$this->authorizeBearer($request)) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
+        [$page, $perPage] = $this->paginateParams($request, 100, 200);
         $month = $request->query('month');
-        $items = DB::table('return_orders')
+        $query = DB::table('return_orders')
             ->when(is_string($month) && preg_match('/^\d{4}-\d{2}$/', $month), function ($q) use ($month) {
                 $start = \Illuminate\Support\Carbon::createFromFormat('!Y-m', $month);
                 $q->where('occurred_on', '>=', $start->toDateString())->where('occurred_on', '<', $start->copy()->addMonth()->toDateString());
-            })
-            ->latest('id')
-            ->limit(200)
+            });
+        $total = (clone $query)->count();
+        $items = $query->latest('id')
+            ->forPage($page, $perPage)
             ->get(['id', 'number', 'unit_id', 'order_id', 'product_id', 'product_name', 'quantity', 'amount_cents', 'disposition', 'occurred_on', 'reason', 'voided_at']);
 
-        return response()->json(['data' => $items]);
+        return $this->paginateResponse($items, $total, $page, $perPage);
     }
 
     public function containers(Request $request)
@@ -340,7 +380,8 @@ class ApiController
         if (!$this->authorizeBearer($request)) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
-        $items = DB::table('container_movements as m')
+        [$page, $perPage] = $this->paginateParams($request, 200, 500);
+        $query = DB::table('container_movements as m')
             ->join('units as u', 'u.id', '=', 'm.unit_id')
             ->groupBy('m.unit_id', 'u.name', 'm.container_name')
             ->selectRaw("
@@ -350,10 +391,14 @@ class ApiController
                 SUM(CASE WHEN m.kind = 'lend' THEN m.quantity ELSE 0 END) as lent,
                 SUM(CASE WHEN m.kind = 'return' THEN m.quantity ELSE 0 END) as returned,
                 SUM(CASE WHEN m.kind = 'lend' THEN m.quantity ELSE -m.quantity END) as outstanding
-            ")
-            ->orderByDesc('outstanding')
+            ");
+        $total = DB::query()->fromSub(clone $query, 'c')->count();
+        $items = $query->orderByDesc('outstanding')
+            ->orderBy('m.unit_id')
+            ->orderBy('m.container_name')
+            ->forPage($page, $perPage)
             ->get();
 
-        return response()->json(['data' => $items]);
+        return $this->paginateResponse($items, $total, $page, $perPage);
     }
 }

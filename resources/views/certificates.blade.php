@@ -72,7 +72,7 @@
 </section>
 
 @if($suppliers->isNotEmpty())
-<div class="ui-drawer" id="drawer-cert" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-cert-title">
+<div class="ui-drawer" id="drawer-cert" @if($errors->hasAny(['supplier_id','doc_type','doc_no','expires_on','file','note'])) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-cert-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
@@ -84,21 +84,21 @@
                 <label>供应商
                     <select name="supplier_id" required>
                         @foreach($suppliers as $s)
-                            <option value="{{ $s->id }}">{{ $s->name }}</option>
+                            <option value="{{ $s->id }}" @selected((string) old('supplier_id', $selectedSupplier) === (string) $s->id)>{{ $s->name }}</option>
                         @endforeach
                     </select>
                 </label>
                 <label>资质类型
                     <select name="doc_type" required>
                         @foreach(TraceController::DOC_TYPES as $dt)
-                            <option value="{{ $dt }}">{{ $dt }}</option>
+                            <option value="{{ $dt }}" @selected(old('doc_type') === $dt)>{{ $dt }}</option>
                         @endforeach
                     </select>
                 </label>
-                <label>证照 / 报告编号<input name="doc_no" maxlength="80" placeholder="选填"></label>
-                <label>有效期至（留空为长期）<input type="date" name="expires_on"></label>
+                <label>证照 / 报告编号<input name="doc_no" maxlength="80" value="{{ old('doc_no') }}" placeholder="选填"></label>
+                <label>有效期至（留空为长期）<input type="date" name="expires_on" value="{{ old('expires_on') }}"></label>
                 <label>附件（PDF / 图片，选填）<input type="file" name="file" accept="application/pdf,image/jpeg,image/png,image/webp"></label>
-                <label>备注<input name="note" maxlength="200" placeholder="如：批次农残快检合格"></label>
+                <label>备注<input name="note" maxlength="200" value="{{ old('note') }}" placeholder="如：批次农残快检合格"></label>
             </div>
             <footer class="ui-drawer-foot">
                 <button type="button" class="button" data-drawer-close>取消</button>

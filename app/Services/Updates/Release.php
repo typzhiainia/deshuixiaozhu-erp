@@ -10,7 +10,8 @@ class Release
 {
     public const DIRECTORIES = ['app','config','database/migrations','lang','public/assets','resources','routes','vendor'];
     public const ROOT_FILES = ['artisan','composer.json','composer.lock','bootstrap/app.php','bootstrap/providers.php',
-        'public/index.php','public/.htaccess','README.md','GUIDE.md','CHANGELOG.md','LICENSE','ASSETS.md','.env.example'];
+        'public/index.php','public/.htaccess','public/manifest.webmanifest','public/robots.txt',
+        'README.md','GUIDE.md','CHANGELOG.md','LICENSE','ASSETS.md','.env.example'];
 
     public static function server(string $channel = 'official'): string
     {
@@ -29,7 +30,7 @@ class Release
         if (!config('updates.telemetry') || !($server=self::server())) return;
         $path = Updater::path('instance');
         if (!is_file($path)) {
-            $file = fopen($path,'xb');
+            $file = @fopen($path,'xb');
             if (!$file) return;
             fwrite($file,bin2hex(random_bytes(32)));
             fclose($file);

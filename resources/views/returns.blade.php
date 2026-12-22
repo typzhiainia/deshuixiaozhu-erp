@@ -64,8 +64,8 @@ use App\Services\Quantity;
                     </td>
                     <td>
                         @if(!$r->voided_at)
-                            <form method="post" action="/admin/returns/{{ $r->id }}/void" data-confirm="确定作废退货单 {{ $r->number }}？" style="display:flex;gap:6px;align-items:center">@csrf
-                                <input name="reason" maxlength="200" required placeholder="作废原因" style="width:110px;min-height:30px;height:30px;padding:0 8px;font-size:12px">
+                            <form method="post" action="/admin/returns/{{ $r->id }}/void" data-confirm="确定作废退货单 {{ $r->number }}？" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">@csrf
+                                <input class="return-void-input" name="reason" maxlength="200" required placeholder="作废原因" value="{{ old('reason') }}">
                                 <button class="row-action-btn is-danger">作废</button>
                             </form>
                         @else
@@ -83,7 +83,7 @@ use App\Services\Quantity;
 </section>
 
 @if($units->isNotEmpty())
-<div class="ui-drawer" id="drawer-return" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-return-title">
+<div class="ui-drawer" id="drawer-return" @if($errors->hasAny(['unit_id','product_id','product_name','quantity','amount','disposition','occurred_on'])) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-return-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
@@ -104,22 +104,22 @@ use App\Services\Quantity;
                     <select name="product_id">
                         <option value="">不关联具体商品（纯折让）</option>
                         @foreach($products as $p)
-                            <option value="{{ $p->id }}">{{ $p->name }} · {{ $p->spec }} / {{ $p->measure }}</option>
+                            <option value="{{ $p->id }}" @selected(old('product_id') == $p->id)>{{ $p->name }} · {{ $p->spec }} / {{ $p->measure }}</option>
                         @endforeach
                     </select>
                 </label>
-                <label>自定义说明（未选商品时必填）<input name="product_name" maxlength="80" placeholder="如：菜品压损折让"></label>
-                <label>退货数量（选填）<input type="number" name="quantity" step="0.01" min="0" max="999999.99" placeholder="0.00"></label>
-                <label>扣减金额（元）<input type="number" name="amount" step="0.01" min="0.01" max="999999.99" required placeholder="0.00"></label>
+                <label>自定义说明（未选商品时必填）<input name="product_name" maxlength="80" value="{{ old('product_name') }}" placeholder="如：菜品压损折让"></label>
+                <label>退货数量（选填）<input type="number" name="quantity" step="0.01" min="0" max="999999.99" value="{{ old('quantity') }}" placeholder="0.00"></label>
+                <label>扣减金额（元）<input type="number" name="amount" step="0.01" min="0.01" max="999999.99" value="{{ old('amount') }}" required placeholder="0.00"></label>
                 <label>处理方式
                     <select name="disposition" required>
                         @foreach(ReturnOrderController::DISPOSITIONS as $dk => $dl)
-                            <option value="{{ $dk }}">{{ $dl }}</option>
+                            <option value="{{ $dk }}" @selected(old('disposition') === $dk)>{{ $dl }}</option>
                         @endforeach
                     </select>
                 </label>
-                <label>发生日期<input type="date" name="occurred_on" value="{{ today()->toDateString() }}" required></label>
-                <label>退货/扣款原因<input name="reason" maxlength="200" required placeholder="如：到货包装破损、品质不达标"></label>
+                <label>发生日期<input type="date" name="occurred_on" value="{{ old('occurred_on', today()->toDateString()) }}" required></label>
+                <label>退货/扣款原因<input name="reason" maxlength="200" value="{{ old('reason') }}" required placeholder="如：到货包装破损、品质不达标"></label>
             </div>
             <footer class="ui-drawer-foot">
                 <button type="button" class="button" data-drawer-close>取消</button>

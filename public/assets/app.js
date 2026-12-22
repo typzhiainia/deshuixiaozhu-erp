@@ -250,7 +250,14 @@ function openDrawer(drawer, trigger) {
                 for (const [key, val] of Object.entries(data)) {
                     const field = form.elements.namedItem(key);
                     if (!field) continue;
-                    if (field.type === 'checkbox') {
+                    if (field instanceof RadioNodeList || field instanceof NodeList) {
+                        const list = [...field];
+                        if (list.every(el => el.type === 'radio' || el.type === 'checkbox')) {
+                            for (const el of list) el.checked = String(el.value) === String(val ?? '');
+                        } else if (list.length) {
+                            list[0].value = val ?? '';
+                        }
+                    } else if (field.type === 'checkbox') {
                         field.checked = Boolean(val);
                     } else if ('value' in field) {
                         field.value = val ?? '';
@@ -370,6 +377,7 @@ async function swapPjaxZone(zoneName, url, pushHistory) {
         zone.replaceWith(nextZone);
         if (doc.title) document.title = doc.title;
         if (pushHistory) history.pushState({ pjaxZone: zoneName }, '', url);
+        if (typeof syncPrintSelection === 'function') syncPrintSelection();
     } catch (error) {
         if (error.name !== 'AbortError') window.location.href = url;
     } finally {
@@ -405,7 +413,9 @@ window.addEventListener('popstate', event => {
 document.addEventListener('submit', event => {
     if (event.defaultPrevented) return;
     const form = event.target;
-    if (!(form instanceof HTMLFormElement) || form.method.toLowerCase() !== 'post') return;
+    if (!(form instanceof HTMLFormElement)) return;
+    const method = (event.submitter?.getAttribute('formmethod') || form.method || 'get').toLowerCase();
+    if (method !== 'post') return;
     if (form.dataset.submitting === 'true') {
         event.preventDefault();
         return;
@@ -494,14 +504,14 @@ if (catalog) {
     }
 
     function filterCards() {
-        const keyword = search.querySelector('[data-search]').value.trim().toLowerCase();
+        const keyword = (search?.querySelector('[data-search]')?.value || '').trim().toLowerCase();
         let visible = 0;
         const sorted = collection === 'frequent'
             ? [...cards].sort((first, second) => Number(second.dataset.frequency) - Number(first.dataset.frequency))
             : cards;
         const grid = catalog.querySelector('.catalog-grid');
         for (const [index, card] of sorted.entries()) {
-            const favorite = card.querySelector('[data-favorite-url]').getAttribute('aria-pressed') === 'true';
+            const favorite = card.querySelector('[data-favorite-url]')?.getAttribute('aria-pressed') === 'true';
             const matchesCollection = collection === 'all'
                 || (collection === 'frequent' && Number(card.dataset.frequency) > 0)
                 || (collection === 'favorites' && favorite);
@@ -509,14 +519,17 @@ if (catalog) {
                 || (category !== '' && card.dataset.productCategory !== category)
                 || !card.dataset.product.toLowerCase().includes(keyword);
             if (!card.hidden) visible++;
-            if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] || null);
+            if (grid && grid.children[index] !== card) grid.insertBefore(card, grid.children[index] || null);
         }
         const empty = catalog.querySelector('[data-empty]');
-        empty.hidden = cards.length === 0 || visible > 0;
-        empty.textContent = keyword || category
-            ? '没有找到匹配商品。'
-            : ({ frequent: '本单位还没有常购商品。', favorites: '还没有收藏商品。' }[collection] || '暂无可订商品。');
-        catalog.querySelector('[data-visible-count]').textContent = visible + ' 种可订';
+        if (empty) {
+            empty.hidden = cards.length === 0 || visible > 0;
+            empty.textContent = keyword || category
+                ? '没有找到匹配商品。'
+                : ({ frequent: '本单位还没有常购商品。', favorites: '还没有收藏商品。' }[collection] || '暂无可订商品。');
+        }
+        const visibleCountEl = catalog.querySelector('[data-visible-count]');
+        if (visibleCountEl) visibleCountEl.textContent = visible + ' 种可订';
     }
 
     function chooseCollection(value) {
@@ -561,7 +574,7 @@ if (catalog) {
             button.setAttribute('aria-pressed', String(favorite));
             button.firstElementChild.textContent = favorite ? '★' : '☆';
             if (collection === 'favorites' && !favorite) {
-                catalog.querySelector('.catalog-tabs [aria-current="page"]').focus();
+                catalog.querySelector('.catalog-tabs [aria-current="page"]')?.focus();
             }
             filterCards();
         } catch {
@@ -622,17 +635,19 @@ if (catalog) {
         const button = event.target.closest('[data-picked-step]');
         if (!button) return;
         const { pickedInput, pickedStep } = button.dataset;
-        changeQuantity(inputs[Number(pickedInput)], Number(pickedStep));
+        const targetInput = inputs[Number(pickedInput)];
+        if (!targetInput) return;
+        changeQuantity(targetInput, Number(pickedStep));
         const next = picked.querySelector(`[data-picked-input="${pickedInput}"][data-picked-step="${pickedStep}"]`)
             || picked.querySelector('button') || catalog.querySelector('#order-basket');
-        next.focus();
+        next?.focus();
     });
 
     catalog.addEventListener('click', event => {
         const step = event.target.closest('[data-step]');
         if (!step) return;
-        const input = step.parentElement.querySelector('input');
-        changeQuantity(input, Number(step.dataset.step));
+        const input = step.parentElement?.querySelector('input');
+        if (input) changeQuantity(input, Number(step.dataset.step));
     });
     filterCards();
     updateList();
@@ -918,7 +933,8 @@ document.querySelectorAll('[data-image-field]').forEach(container => {
 
 for (const link of document.querySelectorAll('[data-open-details]')) {
     link.addEventListener('click', () => {
-        document.getElementById(link.dataset.openDetails).open = true;
+        const target = document.getElementById(link.dataset.openDetails);
+        if (target) target.open = true;
     });
 }
 
@@ -942,10 +958,20 @@ if (trendPicker) {
         const center = barRect.left - wrapRect.left + barRect.width / 2;
         const clamped = Math.max(66, Math.min(Math.max(66, wrapRect.width - 66), center));
         tooltip.style.left = clamped + 'px';
-        tooltip.innerHTML =
-            '<strong>' + (point.dataset.day || '') + '</strong>' +
-            '<div class="tt-row"><i class="tt-dot ordered"></i>订购 ' + (point.dataset.ordered || '¥0.00') + '</div>' +
-            '<div class="tt-row"><i class="tt-dot delivered"></i>实送 ' + (point.dataset.delivered || '¥0.00') + '</div>';
+        tooltip.textContent = '';
+        const titleEl = document.createElement('strong');
+        titleEl.textContent = point.dataset.day || '';
+        const ordRow = document.createElement('div');
+        ordRow.className = 'tt-row';
+        const ordDot = document.createElement('i');
+        ordDot.className = 'tt-dot ordered';
+        ordRow.append(ordDot, '订购 ' + (point.dataset.ordered || '¥0.00'));
+        const delRow = document.createElement('div');
+        delRow.className = 'tt-row';
+        const delDot = document.createElement('i');
+        delDot.className = 'tt-dot delivered';
+        delRow.append(delDot, '实送 ' + (point.dataset.delivered || '¥0.00'));
+        tooltip.append(titleEl, ordRow, delRow);
         tooltip.classList.toggle('is-visible', visible);
     }
     function showPoint(index, withTooltip = false) {
@@ -953,8 +979,8 @@ if (trendPicker) {
         if (!point) return;
         trendPicker.value = index;
         trendPicker.setAttribute('aria-valuetext', point.dataset.day);
-        readout.textContent = point.dataset.day + ' · 订购 ' + point.dataset.ordered + ' · 实送 ' + point.dataset.delivered;
-        detail.href = '/admin/summary?day=' + point.dataset.day;
+        if (readout) readout.textContent = point.dataset.day + ' · 订购 ' + point.dataset.ordered + ' · 实送 ' + point.dataset.delivered;
+        if (detail) detail.href = '/admin/summary?day=' + point.dataset.day;
         for (const bar of points) bar.classList.toggle('selected-day', bar === point);
         positionTooltip(point, withTooltip);
     }
@@ -1020,7 +1046,10 @@ if (stocktakeForm) {
             }
             const counted = Math.round(Number(raw) * 100);
             const book = Number(input.dataset.book || 0);
-            if (!Number.isFinite(counted) || counted < 0) continue;
+            if (!Number.isFinite(counted) || counted < 0) {
+                if (badge) { badge.hidden = true; badge.textContent = ''; badge.className = 'stocktake-diff'; }
+                continue;
+            }
             filled++;
             const diff = counted - book;
             if (!badge) continue;
@@ -1216,7 +1245,7 @@ function syncPrintSelection() {
     if (!printForm) return;
     const selectAll = document.querySelector('[data-select-all-print]');
     const boxes = [...document.querySelectorAll('input[type="checkbox"][form="delivery-print-selection"]')];
-    const printBtn = printForm.querySelector('button');
+    const printBtn = printForm.querySelector('[data-print-submit]');
     if (selectAll) selectAll.disabled = boxes.length === 0;
     const checkedCount = boxes.filter(b => b.checked).length;
     if (printBtn) {
@@ -1244,7 +1273,8 @@ document.addEventListener('submit', event => {
     const boxes = [...document.querySelectorAll('input[type="checkbox"][form="delivery-print-selection"]')];
     if (!boxes.some(b => b.checked)) {
         event.preventDefault();
-        window.alert('请先勾选至少一张需要操作的订单。');
+        delete form.dataset.submitting;
+        showToast('请先勾选至少一张需要操作的订单。');
         return;
     }
     const submitter = event.submitter;
@@ -1267,9 +1297,11 @@ for (const actualInput of document.querySelectorAll('[data-actual-input]')) {
     const emptyOption = shortageSelect.querySelector('option[value=""]');
 
     function syncShortage() {
-        const req = Math.round(Number(actualInput.dataset.requested || 0) * 100);
-        const act = actualInput.value === '' ? req : Math.round(Number(actualInput.value) * 100);
-        const isShort = act < req;
+        const reqRaw = Number(actualInput.dataset.requested || 0);
+        const req = Number.isFinite(reqRaw) ? Math.round(reqRaw * 100) : 0;
+        const rawVal = actualInput.value.trim();
+        const actRaw = rawVal === '' ? reqRaw : Number(rawVal);
+        const isShort = Number.isFinite(actRaw) && Math.round(actRaw * 100) < req;
         shortageSelect.required = isShort;
         if (emptyOption) emptyOption.disabled = isShort;
         if (!isShort) {
@@ -1352,7 +1384,7 @@ for (const actualInput of document.querySelectorAll('[data-actual-input]')) {
         if (!previewBtn) return;
         const drawer = previewBtn.closest('.ui-drawer');
         const form = previewBtn.closest('form');
-        const ver = form?.querySelector('input[name="version"]')?.value.trim() || document.body.dataset.appVersion || '1.3.5.1';
+        const ver = form?.querySelector('input[name="version"]')?.value.trim() || document.body.dataset.appVersion || '1.4.3';
         const notes = form?.querySelector('textarea[name="notes"]')?.value.trim() || '';
         if (drawer) closeDrawer(drawer);
         showUpdatePrompt({ version: ver, notice_version: ver, notes, build: '__preview__' }, true);

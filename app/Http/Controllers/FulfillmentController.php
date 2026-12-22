@@ -152,6 +152,10 @@ class FulfillmentController
         $items = Quantity::fromRequest($request);
         $uncosted = [];
         DB::transaction(function () use ($request, $id, $data, $items, &$uncosted) {
+            $peek = OrderRecords::visibleTo($request->user())->where('id', $id)->first(['unit_id', 'billing_entity_id']);
+            abort_unless($peek, 404);
+            DB::table($peek->billing_entity_id ? 'billing_entities' : 'units')
+                ->lockForUpdate()->find($peek->billing_entity_id ?: $peek->unit_id);
             $order = OrderRecords::findFor($request->user(), $id, true);
             $correcting = $order->status === 'delivered';
             if ($correcting) {
@@ -283,7 +287,7 @@ class FulfillmentController
     public function priceLegacyLine(Request $request, int $id, int $line)
     {
         $data = $request->validate(['price' => 'required', 'reason' => 'required|string|max:200']);
-        $price = Quantity::parse($data['price']);
+        $price = \App\Services\Money::parse($data['price'], 'price', '补录单价');
         DB::transaction(function () use ($request, $id, $line, $data, $price) {
             $order = OrderRecords::findFor($request->user(), $id, true);
             $item = DB::table('order_lines')->where('order_id', $id)->find($line);

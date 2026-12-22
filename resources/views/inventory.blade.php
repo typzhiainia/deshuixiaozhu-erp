@@ -14,6 +14,7 @@ $grossProfit = $netRevenue - $cost;
 $netProfit = $grossProfit - $shrinkage;
 $trackedProducts = $products->filter(fn ($p) => $allStock->has($p->id));
 @endphp
+<div data-pjax-zone="inventory">
 <div class="page-head">
     <div>
         <h1>进销存</h1>
@@ -34,7 +35,6 @@ $trackedProducts = $products->filter(fn ($p) => $allStock->has($p->id));
     </div>
 </div>
 
-<div data-pjax-zone="inventory">
     <form class="filter toolbar-inline stock-filter" method="get" action="/admin/inventory" data-pjax-form>
         <label>月份<input type="month" name="month" required value="{{ $month }}"></label>
         <label>商品<select name="product"><option value="">全部商品</option>
@@ -154,10 +154,9 @@ $trackedProducts = $products->filter(fn ($p) => $allStock->has($p->id));
         </table></div>
         @include('pagination',['pager'=>$history])
     </section>
-</div>
 
 @if($canEditStock)
-<div class="ui-drawer" id="drawer-stock" @if($errors->any() && !$errors->has('counts')) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-stock-title">
+<div class="ui-drawer" id="drawer-stock" @if($errors->hasAny(['kind','product_id','quantity','unit_cost','supplier_id']) || ($errors->has('note') && !$errors->has('counts'))) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-stock-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
@@ -200,7 +199,7 @@ $trackedProducts = $products->filter(fn ($p) => $allStock->has($p->id));
             <button type="button" class="ui-drawer-close" data-drawer-close aria-label="关闭">×</button>
         </header>
         <form class="ui-drawer-body" method="post" action="/admin/inventory/stocktake" data-stocktake-form>@csrf
-            <input type="hidden" name="token" value="{{ Illuminate\Support\Str::uuid() }}">
+            <input type="hidden" name="token" value="{{ old('token', Illuminate\Support\Str::uuid()) }}">
             <input type="hidden" name="filter_month" value="{{ $month }}">
             <div class="ui-drawer-fields">
                 <p class="drawer-tip">只需填写实物盘点数有变化（或需核对）的商品，留空表示不调整。系统将自动对比账面结存并按当前移动均价批量生成「盘盈入库」或「盘亏出库」流水。</p>
@@ -236,10 +235,9 @@ $trackedProducts = $products->filter(fn ($p) => $allStock->has($p->id));
 
 <script>
 (() => {
- const form = document.getElementById('stock-entry');
- if (!form) return;
- const fields = form.elements;
- function updateFields() {
+ function updateFields(form) {
+   if (!form) return;
+   const fields = form.elements;
    const kind = fields.kind.value;
    for (const [name, enabled] of Object.entries({
      unit_cost:['purchase','opening','gain'].includes(kind),
@@ -259,8 +257,12 @@ $trackedProducts = $products->filter(fn ($p) => $allStock->has($p->id));
    }
    fields.note.required = !['purchase','opening'].includes(kind);
  }
- fields.kind.addEventListener('change', updateFields);
- updateFields();
+ document.addEventListener('change', e => {
+   const form = e.target.closest?.('#stock-entry');
+   if (form && e.target.name === 'kind') updateFields(form);
+ });
+ updateFields(document.getElementById('stock-entry'));
 })();
 </script>
 @endif
+</div>

@@ -37,7 +37,7 @@ class Supplier
 
         $todayStr = today()->toDateString();
         $soonStr = today()->addDays(30)->toDateString();
-        $recentDeliveryCutoff = today()->subDays(90)->toDateString();
+        $recentDeliveryCutoff = today()->subDays((int) \App\Services\SystemSettings::get('batch_lookback_days'))->toDateString();
         $expiringCount = DB::table('delivery_batches as b')
             ->join('order_lines as l', 'l.id', '=', 'b.order_line_id')
             ->join('orders as o', 'o.id', '=', 'l.order_id')
@@ -98,10 +98,10 @@ class Supplier
         $logs = $activeTab === 'logs'
             ? DB::table('operation_logs as l')->join('users as u', 'u.id', '=', 'l.user_id')
                 ->when(filled($data['actor'] ?? null), fn($q) => $q->where(function ($sub) use ($data) {
-                    $term = '%'.$data['actor'].'%';
-                    $sub->whereLike('u.name', $term)->orWhereLike('u.username', $term);
+                    \App\Services\Money::whereContains($sub, 'u.name', $data['actor']);
+                    \App\Services\Money::whereContains($sub, 'u.username', $data['actor'], 'or');
                 }))
-                ->when(filled($data['target'] ?? null), fn($q) => $q->whereLike('l.target', '%'.$data['target'].'%'))
+                ->when(filled($data['target'] ?? null), fn($q) => \App\Services\Money::whereContains($q, 'l.target', $data['target']))
                 ->select('u.username', 'l.*', 'u.name as actor')->latest('l.id')->paginate(20, ['*'], 'log_page')->withQueryString()
             : null;
 
@@ -111,10 +111,14 @@ class Supplier
     public function entity(Request $request)
     {
         $data = $request->validate(['name' => 'required|string|max:120|unique:billing_entities,name']);
-        DB::transaction(function () use ($data, $request) {
-            $id = DB::table('billing_entities')->insertGetId($data);
-            OperationLog::record($request->user()->id, '新增结算主体', '主体 #'.$id, ['新增' => $data]);
-        });
+        try {
+            DB::transaction(function () use ($data, $request) {
+                $id = DB::table('billing_entities')->insertGetId($data);
+                OperationLog::record($request->user()->id, '新增结算主体', '主体 #'.$id, ['新增' => $data]);
+            });
+        } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['name' => '该结算主体名称已存在。']);
+        }
         return back()->with('message', '结算主体已新增。');
     }
 
@@ -146,16 +150,20 @@ class Supplier
             'address' => 'required|string|max:220', 'active' => 'required|boolean',
         ]);
         unset($data['id']);
-        DB::transaction(function () use ($data, $id, $request) {
-            $original = $id ? DB::table('delivery_sites')->lockForUpdate()->find($id) : null;
-            if ($id) {
-                abort_unless($original && (int) $original->unit_id === (int) $data['unit_id'], 404);
-                DB::table('delivery_sites')->whereId($id)->update($data);
-            } else {
-                $id = DB::table('delivery_sites')->insertGetId($data);
-            }
-            OperationLog::record($request->user()->id, '保存收货点', '收货点 #'.$id, ['原值' => $original, '新值' => $data]);
-        });
+        try {
+            DB::transaction(function () use ($data, $id, $request) {
+                $original = $id ? DB::table('delivery_sites')->lockForUpdate()->find($id) : null;
+                if ($id) {
+                    abort_unless($original && (int) $original->unit_id === (int) $data['unit_id'], 404);
+                    DB::table('delivery_sites')->whereId($id)->update($data);
+                } else {
+                    $id = DB::table('delivery_sites')->insertGetId($data);
+                }
+                OperationLog::record($request->user()->id, '保存收货点', '收货点 #'.$id, ['原值' => $original, '新值' => $data]);
+            });
+        } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['name' => '该单位下已存在同名收货点。']);
+        }
         return back()->with('message', '收货点已保存。');
     }
 
@@ -166,7 +174,7 @@ class Supplier
             'effective_on' => 'required|date_format:Y-m-d', 'price' => 'required', 'reason' => 'required|string|max:200',
         ]);
         $keys = array_intersect_key($data, array_flip(['unit_id', 'product_id', 'effective_on']));
-        $price = Quantity::parse($data['price']);
+        $price = \App\Services\Money::parse($data['price'], 'price', '合同单价');
         DB::transaction(function () use ($keys, $price, $request, $data) {
             $unit = DB::table('units')->lockForUpdate()->find($keys['unit_id']);
             $old = DB::table('contract_prices')->where($keys)->value('price_cents');
@@ -323,19 +331,19 @@ class Supplier
             throw ValidationException::withMessages(['file' => '表头需包含「商品ID」、「商品编码(SKU)」或「商品名称」列。']);
         }
 
-        $unitsByName = DB::table('units')->get(['id', 'name'])->keyBy('name');
+        $unitsByName = DB::table('units')->get(['id', 'name'])->keyBy(fn ($u) => mb_strtolower($u->name));
         $defaultUnit = !empty($data['unit_id']) ? DB::table('units')->find($data['unit_id']) : null;
         $defaultDate = $data['effective_on'] ?? null;
 
         $products = DB::table('products')->get(['id', 'sku', 'name', 'spec', 'measure']);
         $productsById = $products->keyBy('id');
-        $productsBySku = $products->filter(fn ($p) => !empty($p->sku))->keyBy('sku');
+        $productsBySku = $products->filter(fn ($p) => !empty($p->sku))->keyBy(fn ($p) => mb_strtolower($p->sku));
         $productsByTuple = [];
         $productsByName = [];
         foreach ($products as $p) {
-            $tuple = json_encode([$p->name, $p->spec, $p->measure], JSON_UNESCAPED_UNICODE);
+            $tuple = json_encode([mb_strtolower($p->name), mb_strtolower($p->spec), mb_strtolower($p->measure)], JSON_UNESCAPED_UNICODE);
             $productsByTuple[$tuple] = $p;
-            $productsByName[$p->name][] = $p;
+            $productsByName[mb_strtolower($p->name)][] = $p;
         }
 
         $parsed = [];
@@ -350,14 +358,14 @@ class Supplier
             $lineNo = $i + 1;
 
             try {
-                $priceCents = Quantity::parse($priceText);
+                $priceCents = \App\Services\Money::parse($priceText, 'file', '合同单价');
             } catch (ValidationException) {
                 throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：合同单价格式无效，请填 0 至 999999.99 的数字。"]);
             }
 
             $unitName = $read('unit');
             if ($unitName !== '') {
-                $unit = $unitsByName->get($unitName);
+                $unit = $unitsByName->get(mb_strtolower($unitName));
                 if (!$unit) {
                     throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：未找到采购单位“{$unitName}”。"]);
                 }
@@ -389,7 +397,7 @@ class Supplier
                 }
                 $productId = (int) $pidText;
             } elseif ($skuText !== '') {
-                $skuMatch = $productsBySku->get($skuText);
+                $skuMatch = $productsBySku->get(mb_strtolower($skuText));
                 if (!$skuMatch) {
                     throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：商品编码(SKU)“{$skuText}”不存在。"]);
                 }
@@ -402,14 +410,14 @@ class Supplier
                     throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：请填写商品ID、商品编码(SKU)或商品名称。"]);
                 }
                 if ($pSpec !== '' && $pMeasure !== '') {
-                    $tuple = json_encode([$pName, $pSpec, $pMeasure], JSON_UNESCAPED_UNICODE);
+                    $tuple = json_encode([mb_strtolower($pName), mb_strtolower($pSpec), mb_strtolower($pMeasure)], JSON_UNESCAPED_UNICODE);
                     $match = $productsByTuple[$tuple] ?? null;
                     if (!$match) {
                         throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：未找到商品“{$pName}（{$pSpec} / {$pMeasure}）”。"]);
                     }
                     $productId = (int) $match->id;
                 } else {
-                    $candidates = $productsByName[$pName] ?? [];
+                    $candidates = $productsByName[mb_strtolower($pName)] ?? [];
                     if (count($candidates) !== 1) {
                         throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：商品“{$pName}”不存在或存在多个规格，请填写商品ID/SKU或完整规格与计量单位。"]);
                     }
@@ -437,23 +445,39 @@ class Supplier
             throw ValidationException::withMessages(['file' => '单次最多导入 1500 条合同价。']);
         }
 
-        [$created, $updated] = DB::transaction(function () use ($parsed, $data, $request) {
-            $created = $updated = 0;
-            foreach ($parsed as $row) {
-                $keys = ['unit_id' => $row['unit_id'], 'product_id' => $row['product_id'], 'effective_on' => $row['effective_on']];
-                $exists = DB::table('contract_prices')->where($keys)->lockForUpdate()->exists();
-                DB::table('contract_prices')->updateOrInsert($keys, ['price_cents' => $row['price_cents']]);
-                if ($exists) {
-                    $updated++;
-                } else {
-                    $created++;
+        usort($parsed, fn ($a, $b) => ($a['unit_id'] <=> $b['unit_id']) ?: ($a['product_id'] <=> $b['product_id']) ?: strcmp($a['effective_on'], $b['effective_on']));
+
+        try {
+            [$created, $updated] = DB::transaction(function () use ($parsed, $data, $request) {
+                $created = $updated = 0;
+                $samples = [];
+                foreach ($parsed as $row) {
+                    $keys = ['unit_id' => $row['unit_id'], 'product_id' => $row['product_id'], 'effective_on' => $row['effective_on']];
+                    $existing = DB::table('contract_prices')->where($keys)->lockForUpdate()->first();
+                    DB::table('contract_prices')->updateOrInsert($keys, ['price_cents' => $row['price_cents']]);
+                    if (count($samples) < 20) {
+                        $samples[] = [
+                            '单位' => $row['unit_id'],
+                            '商品' => $row['product_id'],
+                            '生效日' => $row['effective_on'],
+                            '原价' => $existing ? (int) $existing->price_cents : null,
+                            '新价' => $row['price_cents'],
+                        ];
+                    }
+                    if ($existing) {
+                        $updated++;
+                    } else {
+                        $created++;
+                    }
                 }
-            }
-            OperationLog::record($request->user()->id, '批量导入合同价', '单位合同价', [
-                '新增' => $created, '更新' => $updated, '原因' => $data['reason'],
-            ]);
-            return [$created, $updated];
-        }, 3);
+                OperationLog::record($request->user()->id, '批量导入合同价', '单位合同价', [
+                    '新增' => $created, '更新' => $updated, '原因' => $data['reason'], '示例变更' => $samples,
+                ]);
+                return [$created, $updated];
+            }, 3);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['file' => '导入过程中出现重复合同价冲突，请重试。']);
+        }
 
         return redirect('/admin/supplier?tab=prices')
             ->with('message', sprintf('合同价导入完成：新增 %d 条，更新 %d 条。', $created, $updated));
@@ -480,6 +504,12 @@ class Supplier
                 $order = $this->editableOrder($request, $id);
                 $line = DB::table('order_lines')->where('order_id', $id)->where('requested', '>', 0)->find($data['line_id']);
                 abort_unless($line, 404);
+                if ($order->source_order_id) {
+                    $existingQty = (int) DB::table('delivery_batches')->where('order_line_id', $line->id)->sum('quantity');
+                    if ($existingQty + $qty > (int) $line->requested) {
+                        throw ValidationException::withMessages(['quantity' => '补送单批次合计数量不能超过待补数量。']);
+                    }
+                }
                 if (!empty($line->expiry_required) && $expiresOn === null) {
                     throw ValidationException::withMessages(['expires_on' => $line->name.'启用了效期管理，请填写有效期至。']);
                 }
@@ -501,23 +531,28 @@ class Supplier
     public function removeBatch(Request $request, int $id, int $batch)
     {
         $data = $request->validate(['reason' => 'required|string|max:200']);
-        DB::transaction(function () use ($request, $id, $batch, $data) {
+        $removedPath = null;
+        DB::transaction(function () use ($request, $id, $batch, $data, &$removedPath) {
             $this->editableOrder($request, $id);
             $record = DB::table('delivery_batches')->whereIn('order_line_id',
                 DB::table('order_lines')->where('order_id', $id)->select('id'))->find($batch);
             abort_unless($record, 404);
+            $removedPath = $record->document_path ?? null;
             DB::table('delivery_batches')->whereId($batch)->delete();
             OperationLog::record($request->user()->id, '撤销配送批次', '批次 #'.$batch,
                 ['原值' => $record, '原因' => $data['reason']]);
         }, 3);
+        if ($removedPath && str_starts_with($removedPath, 'batch-documents/')) {
+            Storage::disk('local')->delete($removedPath);
+        }
         return back()->with('message', '批次已撤销，原记录保留在操作日志。');
     }
 
     private function editableOrder(Request $request, int $id): object
     {
         $order = OrderRecords::findFor($request->user(), $id, true);
-        if ($order->statement_id || $order->status === 'cancelled') {
-            throw ValidationException::withMessages(['lot' => '已确认对账或已撤销的订单无法修改批次。']);
+        if ($order->statement_id || in_array($order->status, ['cancelled', 'delivered'], true)) {
+            throw ValidationException::withMessages(['lot' => '已交付、已确认对账或已撤销的订单无法直接修改批次。']);
         }
         return $order;
     }
