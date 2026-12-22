@@ -29,10 +29,10 @@ class ProcurementReportController
             'token' => 'required|uuid',
             'day' => 'required|date_format:Y-m-d',
             'items' => 'required|array|min:1|max:200',
-            'items.*.product_id' => 'required|integer|exists:products,id',
+            'items.*.product_id' => 'required|distinct|integer|exists:products,id',
             'items.*.supplier_id' => 'required|integer|exists:upstream_suppliers,id',
-            'items.*.quantity' => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
-            'items.*.unit_cost' => ['required', 'numeric', 'min:0', 'max:999999.99'],
+            'items.*.quantity' => ['required', 'numeric', 'min:0.01', 'max:999999.99', 'decimal:0,2'],
+            'items.*.unit_cost' => ['required', 'numeric', 'min:0', 'max:999999.99', 'decimal:0,2'],
         ]);
 
         $created = DB::transaction(function () use ($request, $data) {
@@ -65,7 +65,11 @@ class ProcurementReportController
             return $count;
         }, 3);
 
-        return redirect('/admin/inventory')->with('message', "已从补货缺口一键生成 {$created} 条采购入库流水。");
+        $msg = $created > 0
+            ? "已从补货缺口一键生成 {$created} 条采购入库流水。"
+            : '该批次补货入库已提交过，未重复生成流水。';
+
+        return redirect('/admin/inventory')->with('message', $msg);
     }
 
     public function picklist(Request $request)

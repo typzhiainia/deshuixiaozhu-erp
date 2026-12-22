@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'version' => '1.4.1',
+    'version' => '1.4.2',
     'repository' => 'typzhiainia/deshuixiaozhu-erp',
     'server' => rtrim((string)env('UPDATE_SERVER','https://data.centos.club'),'/'),
     'telemetry' => (bool)env('UPDATE_TELEMETRY',false),

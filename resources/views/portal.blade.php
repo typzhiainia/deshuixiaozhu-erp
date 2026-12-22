@@ -54,7 +54,7 @@ $navGroups=$admin
 
     ];
 if ($role === 'driver') $navGroups = [['label'=>'采购与履约','items'=>[['/admin/deliveries','配送管理'],['/admin/containers','周转筐借还']]]];
-if ($role === 'finance') $navGroups = [['label'=>'采购与履约','items'=>[['/admin/inventory','进销存'],['/admin/containers','周转筐借还']]],['label'=>'结算中心','items'=>[['/admin/accounts','对账结算'],['/admin/finance','应付及费用'],['/invoices','发票管理']]]];
+if ($role === 'finance') $navGroups = [['label'=>'采购与履约','items'=>[['/admin/inventory','进销存'],['/admin/containers','周转筐借还'],['/admin/returns','售后退货']]],['label'=>'结算中心','items'=>[['/admin/accounts','对账结算'],['/admin/finance','应付及费用'],['/invoices','发票管理']]]];
 if ($role === 'unit_finance') $navGroups = [['label'=>'单位财务','items'=>[['/invoices','我的发票']]]];
 $isActive=function(string $path,array $options)use($page,$admin){
     if (isset($options['status'])) {

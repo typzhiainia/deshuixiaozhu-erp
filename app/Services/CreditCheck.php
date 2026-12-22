@@ -20,9 +20,8 @@ class CreditCheck
         }
 
         $today = today();
-        $aging = PayablesLedger::aging($today->toDateString());
         $subjectKey = $unit->billing_entity_id ? 'entity-'.$unit->billing_entity_id : 'unit-'.$unit->id;
-        $row = collect($aging['receivables']['rows'])->firstWhere('key', $subjectKey);
+        $row = PayablesLedger::agingForSubject($subjectKey, $today->toDateString());
 
         $openCents = (int) ($row['open'] ?? 0);
         $oldestPeriod = $row['oldest_period'] ?? null;

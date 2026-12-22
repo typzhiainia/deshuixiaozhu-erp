@@ -175,6 +175,86 @@ class BusinessAnalytics
             }
         }
 
+        // 售后退货 / 质量扣款（冲减收入、税额与毛利，与月度应收口径保持一致）
+        if (\Illuminate\Support\Facades\Schema::hasTable('return_orders')) {
+            $returnRows = DB::table('return_orders as r')
+                ->join('units as u', 'u.id', '=', 'r.unit_id')
+                ->leftJoin('products as p', 'p.id', '=', 'r.product_id')
+                ->whereNull('r.voided_at')
+                ->where('r.occurred_on', '>=', $trendStart->toDateString())
+                ->where('r.occurred_on', '<', $monthEnd->toDateString())
+                ->select('r.occurred_on', 'r.unit_id', 'u.name as unit_name', 'r.product_id', 'r.product_name', 'r.measure', 'r.quantity', 'r.amount_cents', 'p.spec', 'p.tax_rate_bp')
+                ->cursor();
+            foreach ($returnRows as $ret) {
+                $rPeriod = substr((string) $ret->occurred_on, 0, 7);
+                $gross = (int) $ret->amount_cents;
+                $tax = Billing::splitTax($gross, (int) ($ret->tax_rate_bp ?? 0))[1];
+                $net = $gross - $tax;
+                if (isset($trend[$rPeriod])) {
+                    $trend[$rPeriod]['revenue_cents'] -= $gross;
+                    $trend[$rPeriod]['tax_cents'] -= $tax;
+                    $trend[$rPeriod]['net_revenue_cents'] -= $net;
+                    $trend[$rPeriod]['gross_profit_cents'] -= $net;
+                }
+                if ($rPeriod !== $period) {
+                    continue;
+                }
+                $summary['priced_revenue_cents'] -= $gross;
+                $summary['revenue_cents'] -= $gross;
+                $summary['tax_cents'] -= $tax;
+                $summary['net_revenue_cents'] -= $net;
+
+                $uid = (int) $ret->unit_id;
+                if (!isset($customers[$uid])) {
+                    $customers[$uid] = [
+                        'unit_id' => $uid,
+                        'unit_name' => $ret->unit_name,
+                        'orders' => [],
+                        'billed_cents' => 0,
+                        'revenue_cents' => 0,
+                        'tax_cents' => 0,
+                        'net_revenue_cents' => 0,
+                        'cost_cents' => 0,
+                        'profit_cents' => 0,
+                        'margin_bp' => null,
+                        'missing_lines' => 0,
+                    ];
+                }
+                $customers[$uid]['billed_cents'] -= $gross;
+                $customers[$uid]['revenue_cents'] -= $gross;
+                $customers[$uid]['tax_cents'] -= $tax;
+                $customers[$uid]['net_revenue_cents'] -= $net;
+                $customers[$uid]['profit_cents'] -= $net;
+
+                if ($ret->product_id) {
+                    $pid = (int) $ret->product_id;
+                    if (!isset($products[$pid])) {
+                        $products[$pid] = [
+                            'product_id' => $pid,
+                            'name' => $ret->product_name,
+                            'spec' => $ret->spec ?? '',
+                            'measure' => $ret->measure,
+                            'sold_qty' => 0,
+                            'revenue_cents' => 0,
+                            'tax_cents' => 0,
+                            'net_revenue_cents' => 0,
+                            'cost_cents' => 0,
+                            'gross_profit_cents' => 0,
+                            'shrinkage_qty' => 0,
+                            'shrinkage_cents' => 0,
+                            'net_profit_cents' => 0,
+                            'margin_bp' => null,
+                            'missing_lines' => 0,
+                        ];
+                    }
+                    $products[$pid]['revenue_cents'] -= $gross;
+                    $products[$pid]['tax_cents'] -= $tax;
+                    $products[$pid]['net_revenue_cents'] -= $net;
+                    $products[$pid]['gross_profit_cents'] -= $net;
+                }
+            }
+        }
+
         // 库存净损耗（跨 6 个月趋势 + 当月分商品）
         $shrinkMovements = DB::table('stock_movements as m')
             ->join('products as p', 'p.id', '=', 'm.product_id')

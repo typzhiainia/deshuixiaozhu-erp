@@ -100,6 +100,13 @@ class Accounts
             abort_unless($receipt, 404);
             if ($receipt->voided_at) return;
             DB::table('receipts')->whereId($id)->update(['voided_at' => now()]);
+            if (\Illuminate\Support\Facades\Schema::hasTable('payment_proofs')) {
+                DB::table('payment_proofs')->where('receipt_id', $id)->where('status', 'approved')->update([
+                    'status' => 'voided',
+                    'review_note' => '对应收款已作废：'.$data['reason'],
+                    'updated_at' => now(),
+                ]);
+            }
             OperationLog::record($request->user()->id, '作废线下收款', '收款 #'.$id, [
                 '原金额（分）' => $receipt->amount_cents,
                 '原抹零（分）' => (int) ($receipt->write_off_cents ?? 0),

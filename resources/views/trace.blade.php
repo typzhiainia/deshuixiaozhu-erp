@@ -33,8 +33,10 @@ dt{color:#52675b}dd{margin:0;font-weight:500}
     @if($supCerts->isNotEmpty())
         <div style="margin-top:12px;padding-top:10px;border-top:1px dashed #d5e2da;font-size:13px">
             <strong>关联供应商资质：</strong>
+            @php $todayDate = today()->toDateString(); @endphp
             @foreach($supCerts as $c)
-                <span class="badge" style="margin:2px 4px 2px 0">{{ $c->doc_type }}{{ $c->expires_on ? '（至 '.$c->expires_on.'）' : '' }}</span>
+                @php $isExpired = $c->expires_on && $c->expires_on < $todayDate; @endphp
+                <span class="badge" style="margin:2px 4px 2px 0;{{ $isExpired ? 'background:#fdecea;color:#b42318' : '' }}">{{ $c->doc_type }}{{ $c->expires_on ? ($isExpired ? '（已于 '.$c->expires_on.' 过期）' : '（至 '.$c->expires_on.'）') : '' }}</span>
             @endforeach
         </div>
     @endif

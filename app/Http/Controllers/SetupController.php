@@ -108,6 +108,10 @@ class SetupController
         if (!$categories || !$expenseCategories) {
             throw ValidationException::withMessages(['categories' => '商品分类和经营费用分类至少各保留 1 项。']);
         }
+        $webhookUrl = trim((string) ($data['webhook_url'] ?? ''));
+        if ($webhookUrl !== '' && ($webhookErr = \App\Services\WebhookNotifier::validateUrl($webhookUrl))) {
+            throw ValidationException::withMessages(['webhook_url' => $webhookErr]);
+        }
 
         $taxBp = Quantity::parse($data['default_tax_rate']);
         $payload = [

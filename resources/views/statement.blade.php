@@ -11,10 +11,13 @@
         $wechatStmtLines[] = '已结：'.\App\Services\Billing::show($paid).(($writeOff ?? 0) > 0 ? '（含抹零 '.\App\Services\Billing::show($writeOff).'）' : '').' · 待收：'.\App\Services\Billing::show(max(0, $amount - $paid));
     }
     if (!empty($rows)) {
-        $wechatStmtLines[] = '实送明细（共 '.count($rows).' 笔）：';
+        $wechatStmtLines[] = '明细（共 '.count($rows).' 笔）：';
         foreach (array_slice($rows, 0, 25) as $r) {
+            $isRet = !empty($r['is_return']);
             $qtyStr = $r['quantity'] === null ? '—' : \App\Services\Quantity::show($r['quantity']).$r['measure'];
-            $wechatStmtLines[] = '- '.substr((string) $r['day'], 5).' '.$r['name'].' '.$qtyStr.' × '.\App\Services\Billing::show($r['price']).' = '.\App\Services\Billing::show($r['amount']);
+            $wechatStmtLines[] = $isRet
+                ? '- '.substr((string) $r['day'], 5).' [退货/折让] '.$r['name'].' '.$qtyStr.' = '.\App\Services\Billing::show($r['amount'])
+                : '- '.substr((string) $r['day'], 5).' '.$r['name'].' '.$qtyStr.' × '.\App\Services\Billing::show($r['price']).' = '.\App\Services\Billing::show($r['amount']);
         }
         if (count($rows) > 25) {
             $wechatStmtLines[] = '……其余 '.(count($rows) - 25).' 笔请见导出 Excel 对账单。';
@@ -28,7 +31,7 @@
     <a class="button export-button" href="/admin/statements/{{ $subject }}/export?period={{ $period }}">导出 Excel</a>
 </div></div>
 <section class="panel">
-    <h2>实送明细</h2>
+    <h2>实送与退货明细</h2>
     <p class="amount-box">
         {{ $pending ? '已计价含税部分' : '应收含税合计' }}　{{ \App\Services\Billing::show($amount) }}
         @if(($taxAmount ?? 0) > 0)
@@ -36,13 +39,14 @@
         @endif
     </p>
     <div class="table-wrap"><table>
-        <thead><tr><th>交付日期</th><th>下单单位</th><th>收货点</th><th>订单号</th><th>商品</th><th>实送量</th><th>含税单价</th><th>税率</th><th>含税金额</th></tr></thead>
+        <thead><tr><th>日期</th><th>下单单位</th><th>类型 / 收货点</th><th>单号</th><th>商品 / 说明</th><th>数量</th><th>含税单价</th><th>税率</th><th>含税金额</th></tr></thead>
         <tbody>
         @forelse($rows as $row)
+            @php $isRet = !empty($row['is_return']); @endphp
             <tr><td>{{ $row['day'] }}</td><td>{{ $row['unit'] }}</td><td>{{ $row['site'] ?: '单位默认地址' }}</td>
-                <td>{{ $row['number'] }}</td><td>{{ !empty($row['sku']) ? $row['sku'].' · ' : '' }}{{ $row['name'] }} · {{ $row['spec'] }}</td>
-                <td>{{ $row['quantity']===null ? '—' : \App\Services\Quantity::show($row['quantity']) }} {{ $row['measure'] }}</td>
-                <td>{{ \App\Services\Billing::show($row['price']) }}</td>
+                <td>{{ $row['number'] }}</td><td>@if($isRet)<span class="tag cancelled" style="margin-right:4px">退货/折让</span>@endif{{ !empty($row['sku']) ? $row['sku'].' · ' : '' }}{{ $row['name'] }} · {{ $row['spec'] }}</td>
+                <td>{{ $row['quantity']===null ? '—' : \App\Services\Quantity::show($row['quantity']).' '.$row['measure'] }}</td>
+                <td>{{ $isRet ? '—' : \App\Services\Billing::show($row['price']) }}</td>
                 <td>{{ \App\Services\Pricing::formatTaxRate((int) ($row['tax_rate_bp'] ?? 0)) }}</td>
                 <td>{{ \App\Services\Billing::show($row['amount']) }}</td></tr>
         @empty<tr><td colspan="9">本期暂无已完成订单。</td></tr>@endforelse

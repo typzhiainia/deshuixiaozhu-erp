@@ -72,12 +72,15 @@ class ApiController
             ->where('t.token_hash', hash('sha256', $plain))
             ->whereNull('t.revoked_at')
             ->where('u.active', true)
+            ->where('u.role', 'admin')
             ->select('t.*')
             ->first();
         if (!$row) {
             return null;
         }
-        DB::table('api_tokens')->whereId($row->id)->update(['last_used_at' => now()]);
+        if (empty($row->last_used_at) || \Illuminate\Support\Carbon::parse($row->last_used_at)->lt(now()->subMinute())) {
+            DB::table('api_tokens')->whereId($row->id)->update(['last_used_at' => now()]);
+        }
         return $row;
     }
 
@@ -175,74 +178,113 @@ class ApiController
             'note' => 'nullable|string|max:500',
             'items' => 'required|array|min:1|max:200',
             'items.*.product_id' => 'required|integer|exists:products,id',
-            'items.*.quantity' => 'required|numeric|min:0.01|max:999999.99',
+            'items.*.quantity' => ['required', 'numeric', 'min:0.01', 'max:999999.99', 'decimal:0,2'],
         ]);
 
-        $prior = DB::table('orders')->where(['unit_id' => $data['unit_id'], 'submit_token' => $data['token']])->first();
-        if ($prior) {
-            return response()->json(['data' => $prior, 'duplicate' => true]);
-        }
-
-        $unit = DB::table('units')->find($data['unit_id']);
-        $discountBp = (int) ($unit->discount_bp ?? 10000);
-        $contracts = \App\Services\Pricing::contractsForUnit((int) $unit->id, $data['delivery_date']);
-        $productIds = array_map(fn ($i) => (int) $i['product_id'], $data['items']);
-        $products = DB::table('products')->whereIn('id', $productIds)->where('active', true)->get()->keyBy('id');
-        $invalid = array_values(array_unique(array_filter($productIds, fn ($pid) => !$products->has($pid))));
-        if ($invalid) {
-            return response()->json([
-                'error' => 'Unprocessable Entity',
-                'message' => '包含已下架或不存在的商品，整单未提交。',
-                'invalid_product_ids' => $invalid,
-            ], 422);
-        }
-
-        $orderId = DB::transaction(function () use ($tokenRow, $unit, $data, $discountBp, $contracts, $products) {
-            $number = 'API-'.str_replace('-', '', $data['delivery_date']).'-'.strtoupper(Str::random(4));
-            $id = DB::table('orders')->insertGetId([
-                'number' => $number,
-                'unit_id' => $unit->id,
-                'unit_name' => $unit->name,
-                'billing_entity_id' => $unit->billing_entity_id,
-                'user_id' => $tokenRow->user_id,
-                'delivery_date' => $data['delivery_date'],
-                'cutoff_at' => \Illuminate\Support\Carbon::parse($data['delivery_date'])->endOfDay(),
-                'contact' => $unit->contact ?? '',
-                'phone' => $unit->phone ?? '',
-                'address' => $unit->address ?? '',
-                'status' => 'submitted',
-                'submit_token' => $data['token'],
-                'note' => trim((string) ($data['note'] ?? '')),
-                'version' => 1,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-            foreach ($data['items'] as $item) {
-                $p = $products->get((int) $item['product_id']);
-                if (!$p) {
-                    continue;
+        try {
+            $result = DB::transaction(function () use ($tokenRow, $data) {
+                $unit = DB::table('units')->lockForUpdate()->find($data['unit_id']);
+                if (!$unit) {
+                    return ['status' => 404, 'body' => ['error' => 'Not Found']];
                 }
-                $contractPrice = $contracts->has($p->id) ? (int) $contracts->get($p->id)->price_cents : null;
-                $priceCents = \App\Services\Pricing::resolve($p->price_cents === null ? null : (int) $p->price_cents, $contractPrice, $discountBp);
-                DB::table('order_lines')->insert([
-                    'order_id' => $id,
-                    'product_id' => $p->id,
-                    'sku' => $p->sku ?? null,
-                    'name' => $p->name,
-                    'spec' => $p->spec,
-                    'measure' => $p->measure,
-                    'requested' => \App\Services\Quantity::parse((string) $item['quantity']),
-                    'actual' => null,
-                    'price_cents' => $priceCents,
-                    'tax_rate_bp' => (int) ($p->tax_rate_bp ?? 0),
-                    'trace_required' => (bool) ($p->trace_required ?? false),
-                ]);
-            }
-            OperationLog::record($tokenRow->user_id, 'API创建订单', $number, ['Token' => $tokenRow->name, '客户' => $unit->name]);
-            return $id;
-        }, 3);
+                $prior = DB::table('orders')->where(['unit_id' => $unit->id, 'submit_token' => $data['token']])->lockForUpdate()->first();
+                if ($prior) {
+                    return ['status' => 200, 'body' => ['data' => $prior, 'duplicate' => true]];
+                }
+                if ($unit->billing_entity_id) {
+                    DB::table('billing_entities')->lockForUpdate()->find($unit->billing_entity_id);
+                }
+                $subject = $unit->billing_entity_id ? 'entity-'.$unit->billing_entity_id : 'unit-'.$unit->id;
+                if (DB::table('statements')->where(['subject' => $subject, 'period' => substr($data['delivery_date'], 0, 7)])->lockForUpdate()->exists()) {
+                    return ['status' => 422, 'body' => [
+                        'error' => 'Unprocessable Entity',
+                        'message' => '该送货月份已确认对账，整单未提交。',
+                    ]];
+                }
 
-        return response()->json(['data' => DB::table('orders')->find($orderId)], 201);
+                $discountBp = (int) ($unit->discount_bp ?? 10000);
+                $contracts = \App\Services\Pricing::contractsForUnit((int) $unit->id, $data['delivery_date']);
+                $productIds = array_map(fn ($i) => (int) $i['product_id'], $data['items']);
+                $products = DB::table('products')->whereIn('id', $productIds)->where('active', true)->lockForUpdate()->get()->keyBy('id');
+                $invalid = array_values(array_unique(array_filter($productIds, fn ($pid) => !$products->has($pid))));
+                if ($invalid) {
+                    return ['status' => 422, 'body' => [
+                        'error' => 'Unprocessable Entity',
+                        'message' => '包含已下架或不存在的商品，整单未提交。',
+                        'invalid_product_ids' => $invalid,
+                    ]];
+                }
+
+                $unpriced = [];
+                $resolvedPrices = [];
+                foreach ($data['items'] as $item) {
+                    $pid = (int) $item['product_id'];
+                    $p = $products->get($pid);
+                    $contractPrice = $contracts->has($pid) ? (int) $contracts->get($pid)->price_cents : null;
+                    $priceCents = \App\Services\Pricing::resolve($p->price_cents === null ? null : (int) $p->price_cents, $contractPrice, $discountBp);
+                    if ($priceCents === null) {
+                        $unpriced[] = $pid;
+                    } else {
+                        $resolvedPrices[$pid] = $priceCents;
+                    }
+                }
+                if ($unpriced) {
+                    return ['status' => 422, 'body' => [
+                        'error' => 'Unprocessable Entity',
+                        'message' => '包含待定价商品，整单未提交。',
+                        'unpriced_product_ids' => array_values(array_unique($unpriced)),
+                    ]];
+                }
+
+                $number = 'API-'.str_replace('-', '', $data['delivery_date']).'-'.strtoupper(Str::random(4));
+                $id = DB::table('orders')->insertGetId([
+                    'number' => $number,
+                    'unit_id' => $unit->id,
+                    'unit_name' => $unit->name,
+                    'billing_entity_id' => $unit->billing_entity_id,
+                    'user_id' => $tokenRow->user_id,
+                    'delivery_date' => $data['delivery_date'],
+                    'cutoff_at' => \Illuminate\Support\Carbon::parse($data['delivery_date'])->endOfDay(),
+                    'contact' => $unit->contact ?? '',
+                    'phone' => $unit->phone ?? '',
+                    'address' => $unit->address ?? '',
+                    'status' => 'submitted',
+                    'submit_token' => $data['token'],
+                    'note' => trim((string) ($data['note'] ?? '')),
+                    'version' => 1,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                foreach ($data['items'] as $item) {
+                    $p = $products->get((int) $item['product_id']);
+                    DB::table('order_lines')->insert([
+                        'order_id' => $id,
+                        'product_id' => $p->id,
+                        'sku' => $p->sku ?? null,
+                        'name' => $p->name,
+                        'spec' => $p->spec,
+                        'measure' => $p->measure,
+                        'requested' => \App\Services\Quantity::parse((string) $item['quantity']),
+                        'actual' => null,
+                        'price_cents' => $resolvedPrices[$p->id],
+                        'tax_rate_bp' => (int) ($p->tax_rate_bp ?? 0),
+                        'trace_required' => (bool) ($p->trace_required ?? false),
+                        'expiry_required' => (bool) ($p->expiry_required ?? false),
+                    ]);
+                }
+                OperationLog::record($tokenRow->user_id, 'API创建订单', $number, ['Token' => $tokenRow->name, '客户' => $unit->name]);
+
+                return ['status' => 201, 'body' => ['data' => DB::table('orders')->find($id)]];
+            }, 3);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            $prior = DB::table('orders')->where(['unit_id' => $data['unit_id'], 'submit_token' => $data['token']])->first();
+            if ($prior) {
+                return response()->json(['data' => $prior, 'duplicate' => true]);
+            }
+            throw $e;
+        }
+
+        return response()->json($result['body'], $result['status']);
     }
 
     public function stock(Request $request)

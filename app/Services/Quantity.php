@@ -28,7 +28,9 @@ class Quantity
 
     public static function show(int|string $hundredths): string
     {
-        $n=(int)$hundredths;
-        return rtrim(rtrim(sprintf('%d.%02d',intdiv($n,100),$n%100),'0'),'.');
+        $n = (int) $hundredths;
+        $abs = abs($n);
+        $formatted = rtrim(rtrim(sprintf('%d.%02d', intdiv($abs, 100), $abs % 100), '0'), '.');
+        return $n < 0 ? '−'.$formatted : $formatted;
     }
 }

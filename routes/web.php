@@ -17,7 +17,7 @@ use App\Http\Controllers\UpstreamSupplierController;
 use Illuminate\Support\Facades\Route;
 Route::get('/brand-assets/{file}',[SetupController::class,'brandAsset'])
     ->where('file','[a-f0-9-]{36}\.(?:jpg|jpeg|png|webp)');
-Route::get('/trace/{lot}',[\App\Http\Controllers\TraceController::class,'publicTrace']);
+Route::get('/trace/{lot}',[\App\Http\Controllers\TraceController::class,'publicTrace'])->middleware('throttle:60,1');
 Route::prefix('api/v1')->middleware('throttle:60,1')->group(function () {
     Route::get('/products',[\App\Http\Controllers\ApiController::class,'products']);
     Route::get('/units',[\App\Http\Controllers\ApiController::class,'units']);

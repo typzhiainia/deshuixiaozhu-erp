@@ -295,6 +295,67 @@ class PayablesLedger
     }
 
     /**
+     * 仅核算单个结算主体（unit-{id} 或 entity-{id}）的跨期应收账龄，供代客下单风控快速调用。
+     */
+    public static function agingForSubject(string $subjectKey, string $asOfDate): array
+    {
+        $asOf = Carbon::createFromFormat('!Y-m-d', $asOfDate);
+        [$kind, $rawId] = explode('-', $subjectKey, 2);
+        $id = (int) $rawId;
+        $isEntity = $kind === 'entity';
+
+        $dueByPeriod = [];
+        $paidByPeriod = [];
+
+        $lines = DB::table('orders as o')
+            ->join('order_lines as l', 'l.order_id', '=', 'o.id')
+            ->where('o.status', 'delivered')
+            ->where('o.delivery_date', '<=', $asOf->toDateString())
+            ->where('l.requested', '>', 0)
+            ->when($isEntity, fn ($q) => $q->where('o.billing_entity_id', $id), fn ($q) => $q->where('o.unit_id', $id)->whereNull('o.billing_entity_id'))
+            ->select('o.delivery_date', 'l.price_cents', 'l.actual')
+            ->cursor();
+        foreach ($lines as $line) {
+            $amt = Billing::line($line->price_cents, $line->actual);
+            if ($amt === null) {
+                continue;
+            }
+            $period = substr($line->delivery_date, 0, 7);
+            $dueByPeriod[$period] = ($dueByPeriod[$period] ?? 0) + $amt;
+        }
+
+        if (\Illuminate\Support\Facades\Schema::hasTable('return_orders')) {
+            $returns = DB::table('return_orders')
+                ->whereNull('voided_at')
+                ->where('occurred_on', '<=', $asOf->toDateString())
+                ->when($isEntity, fn ($q) => $q->where('billing_entity_id', $id), fn ($q) => $q->where('unit_id', $id)->whereNull('billing_entity_id'))
+                ->select('occurred_on', 'amount_cents')
+                ->cursor();
+            foreach ($returns as $ret) {
+                $period = substr((string) $ret->occurred_on, 0, 7);
+                $dueByPeriod[$period] = ($dueByPeriod[$period] ?? 0) - (int) $ret->amount_cents;
+            }
+        }
+
+        $receipts = DB::table('receipts as r')
+            ->leftJoin('statements as s', 's.id', '=', 'r.statement_id')
+            ->whereNull('r.voided_at')
+            ->where(function ($query) use ($isEntity, $id, $subjectKey) {
+                $query->where('s.subject', $subjectKey);
+                if (!$isEntity) {
+                    $query->orWhere(fn ($q) => $q->whereNull('r.statement_id')->where('r.unit_id', $id));
+                }
+            })
+            ->select('r.period', 'r.amount_cents', 'r.write_off_cents')
+            ->cursor();
+        foreach ($receipts as $r) {
+            $paidByPeriod[$r->period] = ($paidByPeriod[$r->period] ?? 0) + (int) $r->amount_cents + (int) ($r->write_off_cents ?? 0);
+        }
+
+        return self::bucketize($dueByPeriod, $paidByPeriod, $asOf);
+    }
+
+    /**
      * 同账期优先抵扣，富余回款/退货按先进先出（FIFO）冲抵最早未结清账期。
      */
     public static function bucketize(array $dueByPeriod, array $paidByPeriod, Carbon $asOf): array

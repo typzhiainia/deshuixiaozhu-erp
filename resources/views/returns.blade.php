@@ -64,12 +64,12 @@ use App\Services\Quantity;
                     </td>
                     <td>
                         @if(!$r->voided_at)
-                            <form method="post" action="/admin/returns/{{ $r->id }}/void" data-confirm="确定作废退货单 {{ $r->number }}？">@csrf
-                                <input type="hidden" name="reason" value="管理员手动撤销">
+                            <form method="post" action="/admin/returns/{{ $r->id }}/void" data-confirm="确定作废退货单 {{ $r->number }}？" style="display:flex;gap:6px;align-items:center">@csrf
+                                <input name="reason" maxlength="200" required placeholder="作废原因" style="width:110px;min-height:30px;height:30px;padding:0 8px;font-size:12px">
                                 <button class="row-action-btn is-danger">作废</button>
                             </form>
                         @else
-                            <span class="muted">—</span>
+                            <span class="muted" title="{{ $r->void_reason ?? '' }}">{{ $r->void_reason ?: '—' }}</span>
                         @endif
                     </td>
                 </tr>

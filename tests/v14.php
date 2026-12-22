@@ -257,13 +257,14 @@ check14($apiCtrl->orderDetail($makeReq($admin, 'GET', "/api/v1/orders/{$orderId}
 check14($apiCtrl->statements($makeReq($admin, 'GET', '/api/v1/statements', [], [], $hdr))->getStatusCode() === 200, 'API statements failed');
 check14($apiCtrl->returns($makeReq($admin, 'GET', '/api/v1/returns', [], [], $hdr))->getStatusCode() === 200, 'API returns failed');
 check14($apiCtrl->containers($makeReq($admin, 'GET', '/api/v1/containers', [], [], $hdr))->getStatusCode() === 200, 'API containers failed');
+$openDay = now()->addMonth()->startOfMonth()->addDays(2)->toDateString();
 $apiCreateResp = $apiCtrl->createOrder($makeReq($admin, 'POST', '/api/v1/orders', [
     'unit_id' => $unitId,
-    'delivery_date' => $today,
+    'delivery_date' => $openDay,
     'token' => (string) Str::uuid(),
     'items' => [['product_id' => $prodA, 'quantity' => 2]],
 ], [], $hdr));
-check14($apiCreateResp->getStatusCode() === 201, 'API createOrder should return 201');
+check14($apiCreateResp->getStatusCode() === 201, 'API createOrder should return 201 in open period, got '.$apiCreateResp->getStatusCode());
 echo "  [7] 开放 REST API：10 个端点（含 POST 下单、401 鉴权拦截与 200/201 响应） ✓\n";
 
 // 8. 回归：停用账号 Token 失效、下架商品整单拒绝、退货单业务校验、识单不乱匹配
@@ -277,19 +278,32 @@ $inactiveProd = DB::table('products')->insertGetId([
 ]);
 $ordersBefore = DB::table('orders')->count();
 $rejected = $apiCtrl->createOrder($makeReq($admin, 'POST', '/api/v1/orders', [
-    'unit_id' => $unitId, 'delivery_date' => $today, 'token' => (string) Str::uuid(),
+    'unit_id' => $unitId, 'delivery_date' => $openDay, 'token' => (string) Str::uuid(),
     'items' => [['product_id' => $prodA, 'quantity' => 1], ['product_id' => $inactiveProd, 'quantity' => 1]],
 ], [], $hdr));
 check14($rejected->getStatusCode() === 422 && DB::table('orders')->count() === $ordersBefore, 'Inactive product should reject whole API order with 422');
 
 $otherUnitId = DB::table('units')->insertGetId([
     'name' => '其他客户', 'contact' => 'x', 'phone' => '1', 'address' => 'x', 'discount_bp' => 10000,
+    'credit_limit_cents' => 5000, 'credit_days' => 15,
+]);
+$openMonthDay = now()->addMonth()->startOfMonth()->addDays(1)->toDateString();
+$openOrdId = DB::table('orders')->insertGetId([
+    'number' => 'ORD-V14-OPEN', 'unit_id' => $unitId, 'unit_name' => '东线食堂客户', 'user_id' => $admin->id,
+    'delivery_date' => $openMonthDay, 'cutoff_at' => now()->addMonth()->endOfDay(),
+    'contact' => '周经理', 'phone' => '13800001111', 'address' => '东环路 10 号',
+    'status' => 'delivered', 'submit_token' => (string) Str::uuid(), 'version' => 2,
+    'created_at' => now(), 'updated_at' => now(),
+]);
+DB::table('order_lines')->insert([
+    'order_id' => $openOrdId, 'product_id' => $prodA, 'name' => '土豆', 'spec' => '10kg/袋', 'measure' => '袋',
+    'requested' => 400, 'actual' => 400, 'price_cents' => 3000, 'cost_cents' => 6000, 'tax_rate_bp' => 0,
 ]);
 $wrongUnit = false;
 try {
     $returnsCtrl->store($makeReq($admin, 'POST', '/admin/returns', [
-        'token' => (string) Str::uuid(), 'unit_id' => $otherUnitId, 'order_id' => $orderId, 'amount' => '1.00',
-        'disposition' => 'credit', 'occurred_on' => $today, 'reason' => '串单测试',
+        'token' => (string) Str::uuid(), 'unit_id' => $otherUnitId, 'order_id' => $openOrdId, 'amount' => '1.00',
+        'disposition' => 'credit', 'occurred_on' => $openMonthDay, 'reason' => '串单测试',
     ]));
 } catch (\Illuminate\Validation\ValidationException $e) {
     $wrongUnit = isset($e->errors()['order_id']);
@@ -298,8 +312,8 @@ check14($wrongUnit, 'Return order must reject order from another unit');
 $overAmount = false;
 try {
     $returnsCtrl->store($makeReq($admin, 'POST', '/admin/returns', [
-        'token' => (string) Str::uuid(), 'unit_id' => $unitId, 'order_id' => $orderId, 'amount' => '999999.00',
-        'disposition' => 'credit', 'occurred_on' => $today, 'reason' => '超额测试',
+        'token' => (string) Str::uuid(), 'unit_id' => $unitId, 'order_id' => $openOrdId, 'amount' => '999999.00',
+        'disposition' => 'credit', 'occurred_on' => $openMonthDay, 'reason' => '超额测试',
     ]));
 } catch (\Illuminate\Validation\ValidationException $e) {
     $overAmount = isset($e->errors()['amount']);
@@ -309,5 +323,119 @@ check14($overAmount, 'Return amount must not exceed remaining returnable amount'
 $fuzzy = OrderTextParser::parse('大白菜甲 2箱', DB::table('products')->get());
 check14(count($fuzzy['matched']) === 0 && count($fuzzy['unmatched']) === 1, 'Keyword containing a product name must not auto-match');
 echo "  [8] 回归修复：停用账号 Token 失效、下架商品整单 422、退货单串单/超额拦截、识单不乱匹配 ✓\n";
+
+// 9. V1.4.2 账务闭环、安全与性能加固回归
+// 9a. Quantity::show 负数格式
+check14(\App\Services\Quantity::show(-150) === '−1.5', 'Quantity::show negative formatting failed: '.\App\Services\Quantity::show(-150));
+
+// 9b. 月度对账单与经营驾驶舱同步扣减未作废退货单
+$openPeriod = substr($openMonthDay, 0, 7);
+$returnsCtrl->store($makeReq($admin, 'POST', '/admin/returns', [
+    'token' => (string) Str::uuid(), 'unit_id' => $unitId, 'order_id' => $openOrdId,
+    'product_id' => $prodA, 'quantity' => '1', 'amount' => '25.00',
+    'disposition' => 'credit', 'occurred_on' => $openMonthDay, 'reason' => '品质折让',
+]));
+$stmtCtrl = new \App\Http\Controllers\Statements();
+$stmtData = $stmtCtrl->show($makeReq($admin, 'GET', "/admin/statements/unit-{$unitId}", ['period' => $openPeriod]), 'unit-'.$unitId)->getData();
+check14($stmtData['amount'] === 9500, 'Statement preview must deduct return order (12000-2500=9500), got '.$stmtData['amount']);
+$stmtHtml = view('statement', $stmtData + ['errors' => new ViewErrorBag()])->render();
+check14(str_contains($stmtHtml, '退货/折让') && str_contains($stmtHtml, '−¥25.00'), 'Statement HTML missing return row');
+$analyticsOpen = \App\Services\BusinessAnalytics::report($openPeriod);
+check14($analyticsOpen['summary']['revenue_cents'] === 9500 && $analyticsOpen['summary']['gross_profit_cents'] === 3500, 'BusinessAnalytics must deduct return orders: '.json_encode($analyticsOpen['summary']));
+
+// 9c. API 封账月份拦截 + 待定价拦截 + expiry_required 快照 + 非 admin Token 拦截
+$lockedResp = $apiCtrl->createOrder($makeReq($admin, 'POST', '/api/v1/orders', [
+    'unit_id' => $unitId, 'delivery_date' => $today, 'token' => (string) Str::uuid(),
+    'items' => [['product_id' => $prodA, 'quantity' => 1]],
+], [], $hdr));
+check14($lockedResp->getStatusCode() === 422, 'API createOrder must block confirmed/closed statement period');
+
+$unpricedProd = DB::table('products')->insertGetId([
+    'sku' => 'SKU-V142-NP', 'name' => '待定价商品', 'category' => '其他', 'spec' => 'x', 'measure' => '件',
+    'price_cents' => null, 'tax_rate_bp' => 0, 'active' => true, 'trace_required' => false,
+]);
+$unpricedResp = $apiCtrl->createOrder($makeReq($admin, 'POST', '/api/v1/orders', [
+    'unit_id' => $unitId, 'delivery_date' => $openDay, 'token' => (string) Str::uuid(),
+    'items' => [['product_id' => $unpricedProd, 'quantity' => 1]],
+], [], $hdr));
+check14($unpricedResp->getStatusCode() === 422, 'API createOrder must reject unpriced products');
+
+DB::table('products')->whereId($prodB)->update(['expiry_required' => true]);
+$dupTok = (string) Str::uuid();
+$expResp = $apiCtrl->createOrder($makeReq($admin, 'POST', '/api/v1/orders', [
+    'unit_id' => $unitId, 'delivery_date' => $openDay, 'token' => $dupTok,
+    'items' => [['product_id' => $prodB, 'quantity' => 1]],
+], [], $hdr));
+check14($expResp->getStatusCode() === 201, 'API expiry order failed');
+$expOrderId = $expResp->getData(true)['data']['id'];
+check14((bool) DB::table('order_lines')->where('order_id', $expOrderId)->value('expiry_required') === true, 'API order line must snapshot expiry_required');
+$replayResp = $apiCtrl->createOrder($makeReq($admin, 'POST', '/api/v1/orders', [
+    'unit_id' => $unitId, 'delivery_date' => $openDay, 'token' => $dupTok,
+    'items' => [['product_id' => $prodB, 'quantity' => 1]],
+], [], $hdr));
+check14($replayResp->getStatusCode() === 200 && !empty($replayResp->getData(true)['duplicate']), 'API duplicate token must return 200 duplicate=true');
+
+DB::table('users')->whereId($admin->id)->update(['role' => 'buyer']);
+check14($apiCtrl->products($makeReq($admin, 'GET', '/api/v1/products', [], [], $hdr))->getStatusCode() === 401, 'Non-admin user token must return 401');
+DB::table('users')->whereId($admin->id)->update(['role' => 'admin']);
+
+// 9d. 退货单：已封账账期拦截 + 未建账商品禁止回库
+$lockedRet = false;
+try {
+    $returnsCtrl->store($makeReq($admin, 'POST', '/admin/returns', [
+        'token' => (string) Str::uuid(), 'unit_id' => $unitId, 'amount' => '5.00',
+        'disposition' => 'credit', 'occurred_on' => $today, 'reason' => '封账期拦截测试',
+    ]));
+} catch (\Illuminate\Validation\ValidationException $e) {
+    $lockedRet = isset($e->errors()['occurred_on']);
+}
+check14($lockedRet, 'Return order must block confirmed/closed statement period');
+
+$noLedgerRestock = false;
+try {
+    $returnsCtrl->store($makeReq($admin, 'POST', '/admin/returns', [
+        'token' => (string) Str::uuid(), 'unit_id' => $unitId, 'product_id' => $prodB, 'quantity' => '1',
+        'amount' => '10.00', 'disposition' => 'restock', 'occurred_on' => $openMonthDay, 'reason' => '未建账回库拦截',
+    ]));
+} catch (\Illuminate\Validation\ValidationException $e) {
+    $noLedgerRestock = isset($e->errors()['disposition']);
+}
+check14($noLedgerRestock, 'Restock return must reject product without stock ledger');
+
+// 9e. Webhook SSRF 校验
+check14(\App\Services\WebhookNotifier::validateUrl('http://127.0.0.1/hook') !== null, 'SSRF must block loopback IP');
+check14(\App\Services\WebhookNotifier::validateUrl('http://169.254.169.254/latest/meta-data/') !== null, 'SSRF must block metadata IP');
+check14(\App\Services\WebhookNotifier::validateUrl('http://localhost/hook') !== null, 'SSRF must block localhost');
+check14(\App\Services\WebhookNotifier::validateUrl('http://10.0.0.5/hook') !== null, 'SSRF must block private RFC1918 IP');
+
+// 9f. 凭证核销防超额 + 作废收款同步凭证状态 voided
+$linkedReceiptId = (int) DB::table('payment_proofs')->whereId($proofId)->value('receipt_id');
+(new \App\Http\Controllers\Accounts())->voidReceipt($makeReq($admin, 'POST', "/admin/receipts/{$linkedReceiptId}/void", ['reason' => '银企核对退票']), $linkedReceiptId);
+check14(DB::table('payment_proofs')->whereId($proofId)->value('status') === 'voided', 'Voiding receipt must mark linked proof voided');
+
+$overProofImg = UploadedFile::fake()->image('over.jpg', 200, 200);
+$proofCtrl->submit($makeReq($admin, 'POST', "/invoices/statements/{$stmtId}/proof", ['amount' => '100.00', 'note' => '超额测试'], ['proof' => $overProofImg]), (int) $stmtId);
+$overProofId = (int) DB::table('payment_proofs')->latest('id')->value('id');
+$overBlocked = false;
+try {
+    $proofCtrl->approve($makeReq($admin, 'POST', "/admin/payment-proofs/{$overProofId}/approve"), $overProofId);
+} catch (\Illuminate\Validation\ValidationException $e) {
+    $overBlocked = isset($e->errors()['proof']);
+}
+check14($overBlocked, 'Proof approval must block amount exceeding remaining statement balance');
+
+// 9g. 公开溯源页过期资质红标 + CreditCheck 单主体账龄一致
+DB::table('supplier_certificates')->insert([
+    'supplier_id' => $supId, 'doc_type' => '营业执照', 'doc_no' => 'EXP-1',
+    'expires_on' => today()->subDays(3)->toDateString(), 'user_id' => $admin->id, 'created_at' => now(), 'updated_at' => now(),
+]);
+$traceExpiredHtml = $traceCtrl->publicTrace('LOT-V14-TRACE')->render();
+check14(str_contains($traceExpiredHtml, '已于') && str_contains($traceExpiredHtml, '过期'), 'Public trace must highlight expired certificates');
+
+$fullAging = collect(\App\Services\PayablesLedger::aging($openMonthDay)['receivables']['rows'])->firstWhere('key', 'unit-'.$unitId);
+$singleAging = \App\Services\PayablesLedger::agingForSubject('unit-'.$unitId, $openMonthDay);
+check14($fullAging !== null && $singleAging['open'] === $fullAging['open'] && $singleAging['total_due'] === $fullAging['total_due'], 'agingForSubject must match full aging report');
+
+echo "  [9] V1.4.2 加固：对账单/驾驶舱退货闭环、API 封账与权限、SSRF 防护、凭证防超额、溯源红标与单主体账龄 ✓\n";
 
 echo "V1.4 platform OK\n";

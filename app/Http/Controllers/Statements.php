@@ -18,10 +18,10 @@ class Statements
 {
     public function show(Request $request, string $subject)
     {
-        [$period, $name, $orders, $statement, $unitOnly] = $this->readContext($request, $subject);
+        [$period, $name, $orders, $statement, $unitOnly, $kind, $id, $unitOnlyId] = $this->readContext($request, $subject);
         [$rows, $amount, $pending] = $statement
             ? [json_decode($statement->snapshot, true, flags: JSON_THROW_ON_ERROR), (int) $statement->amount_cents, false]
-            : $this->details($orders);
+            : $this->details($orders, $kind, $id, $period, $unitOnlyId);
         [$netAmount, $taxAmount] = $this->summarizeTax($rows, $amount);
         $receipts = $statement ? DB::table('receipts')->where('period', $period)
             ->where(function ($query) use ($statement, $subject) {
@@ -37,14 +37,15 @@ class Statements
 
     public function export(Request $request, string $subject)
     {
-        [$period, $name, $orders, $statement, $unitOnly] = $this->readContext($request, $subject);
+        [$period, $name, $orders, $statement, $unitOnly, $kind, $id, $unitOnlyId] = $this->readContext($request, $subject);
         [$rows, $amount, $pending] = $statement
             ? [json_decode($statement->snapshot, true, flags: JSON_THROW_ON_ERROR), (int) $statement->amount_cents, false]
-            : $this->details($orders);
+            : $this->details($orders, $kind, $id, $period, $unitOnlyId);
         [$netAmount, $taxAmount] = $this->summarizeTax($rows, $amount);
 
         $detail = [['交付日期', '单位', '收货点', '订单号', '商品编码', '商品', '规格', '计量单位', '实送量', '含税单价（元）', '税率', '含税金额（元）', '不含税金额（元）', '税额（元）']];
         foreach ($rows as $row) {
+            $isReturn = !empty($row['is_return']);
             $taxBp = (int) ($row['tax_rate_bp'] ?? 0);
             $gross = $row['amount'] ?? null;
             [$net, $tax] = $gross === null ? [null, null] : Billing::splitTax((int) $gross, $taxBp);
@@ -57,8 +58,8 @@ class Statements
                 $row['name'],
                 $row['spec'],
                 $row['measure'],
-                $row['quantity'] === null ? '待登记' : $row['quantity'] / 100,
-                $row['price'] === null ? '待定价' : $row['price'] / 100,
+                $row['quantity'] === null ? ($isReturn ? '—' : '待登记') : $row['quantity'] / 100,
+                $row['price'] === null ? ($isReturn ? '—' : '待定价') : $row['price'] / 100,
                 Pricing::formatTaxRate($taxBp),
                 $gross === null ? '待定价' : $gross / 100,
                 $net === null ? '待定价' : $net / 100,
@@ -79,15 +80,15 @@ class Statements
 
     private function readContext(Request $request, string $subject): array
     {
-        [$period, $name, $orders, $kind] = $this->context($request, $subject);
+        [$period, $name, $orders, $kind, $id] = $this->context($request, $subject);
         $unitOnly = $kind === 'entity' && $request->user()->role === 'unit_finance';
         if ($unitOnly) {
             // Group snapshots and receipts include other units, even after reassignment.
             $orders->where('orders.unit_id', $request->user()->unit_id);
-            return [$period, $name, $orders, null, true];
+            return [$period, $name, $orders, null, true, $kind, (int) $id, (int) $request->user()->unit_id];
         }
         $statement = DB::table('statements')->where(compact('subject', 'period'))->first();
-        return [$period, $name, $orders, $statement, false];
+        return [$period, $name, $orders, $statement, false, $kind, (int) $id, null];
     }
 
     public function confirm(Request $request, string $subject)
@@ -99,9 +100,12 @@ class Statements
             if (DB::table('statements')->where(compact('subject', 'period'))->lockForUpdate()->first()) return;
 
             $eligible = (clone $orders)->where('status', '!=', 'cancelled')->lockForUpdate()->get(['id', 'status']);
-            [$rows, $amount, $pending] = $this->details($orders);
+            [$rows, $amount, $pending] = $this->details($orders, $kind, (int) $id, $period, null);
             if (!$rows || $pending || $eligible->contains('status', 'submitted')) {
                 throw ValidationException::withMessages(['period' => '该账期须有实送记录，且所有有效订单均已完成并已定价。']);
+            }
+            if ($amount < 0) {
+                throw ValidationException::withMessages(['period' => '该账期退货扣减大于实送金额（净应收为负），请核对退货单后再确认对账。']);
             }
             $lines = DB::table('order_lines')->whereIn('order_id', $eligible->pluck('id'))->where('requested', '>', 0)
                 ->get(['id', 'actual', 'trace_required']);
@@ -247,7 +251,7 @@ class Statements
         return [$period, $entity->name, $orders, $kind, $id];
     }
 
-    private function details($orders): array
+    private function details($orders, ?string $kind = null, ?int $subjectId = null, ?string $period = null, ?int $unitOnlyId = null): array
     {
         $hasTaxCols = Schema::hasColumn('order_lines', 'tax_rate_bp');
         $columns = [
@@ -284,6 +288,49 @@ class Statements
                 'amount' => $amount,
             ];
         }
+
+        if ($kind !== null && $subjectId !== null && $period !== null && Schema::hasTable('return_orders')) {
+            $start = Carbon::createFromFormat('!Y-m', $period);
+            $returnQuery = DB::table('return_orders as r')
+                ->join('units as u', 'u.id', '=', 'r.unit_id')
+                ->leftJoin('products as p', 'p.id', '=', 'r.product_id')
+                ->whereNull('r.voided_at')
+                ->where('r.occurred_on', '>=', $start->toDateString())
+                ->where('r.occurred_on', '<', $start->copy()->addMonth()->toDateString());
+            if ($kind === 'entity') {
+                $returnQuery->where('r.billing_entity_id', $subjectId);
+                if ($unitOnlyId !== null) {
+                    $returnQuery->where('r.unit_id', $unitOnlyId);
+                }
+            } else {
+                $returnQuery->where('r.unit_id', $subjectId)->whereNull('r.billing_entity_id');
+            }
+            $selectCols = ['r.*', 'u.name as unit_name'];
+            if (Schema::hasColumn('products', 'tax_rate_bp')) {
+                $selectCols[] = 'p.tax_rate_bp';
+                $selectCols[] = 'p.sku';
+            }
+            foreach ($returnQuery->orderBy('r.occurred_on')->orderBy('r.id')->get($selectCols) as $ret) {
+                $negAmount = -(int) $ret->amount_cents;
+                $total += $negAmount;
+                $rows[] = [
+                    'is_return' => true,
+                    'day' => $ret->occurred_on,
+                    'unit' => $ret->unit_name,
+                    'site' => '售后退货/折让',
+                    'number' => $ret->number,
+                    'sku' => $ret->sku ?? '',
+                    'name' => $ret->product_name,
+                    'spec' => $ret->reason,
+                    'measure' => $ret->measure,
+                    'quantity' => $ret->quantity > 0 ? -(int) $ret->quantity : null,
+                    'price' => null,
+                    'tax_rate_bp' => (int) ($ret->tax_rate_bp ?? 0),
+                    'amount' => $negAmount,
+                ];
+            }
+        }
+
         return [$rows, $total, $pending];
     }
 
