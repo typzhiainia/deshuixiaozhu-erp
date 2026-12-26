@@ -7,7 +7,7 @@ $byRoute = $orders->groupBy(fn ($o) => $o->route_name !== '' ? $o->route_name : 
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>司机装车核对单 · {{ $day }} · {{ $brandName }}</title>
 <link rel="stylesheet" href="/assets/delivery-print.css?v=2" media="print">
-<script src="/assets/app.js?v=25" defer></script>
+<script src="/assets/app.js?v=26" defer></script>
 <style>
 body{font:14px/1.5 system-ui,-apple-system,sans-serif;margin:20px auto;max-width:1000px;padding:0 16px;color:#16241c}
 .toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;background:#f3f8f5;border:1px solid #cce0d3;border-radius:10px;margin-bottom:18px}

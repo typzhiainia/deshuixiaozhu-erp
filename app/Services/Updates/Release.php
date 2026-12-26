@@ -10,7 +10,7 @@ class Release
 {
     public const DIRECTORIES = ['app','config','database/migrations','lang','public/assets','resources','routes','vendor'];
     public const ROOT_FILES = ['artisan','composer.json','composer.lock','bootstrap/app.php','bootstrap/providers.php',
-        'public/index.php','public/.htaccess','public/manifest.webmanifest','public/robots.txt',
+        'public/index.php','public/.htaccess','public/manifest.webmanifest','public/sw.js','public/.well-known/assetlinks.json','public/robots.txt',
         'README.md','GUIDE.md','CHANGELOG.md','LICENSE','ASSETS.md','.env.example'];
 
     public static function server(string $channel = 'official'): string

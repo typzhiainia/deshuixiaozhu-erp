@@ -1,6 +1,13 @@
 document.querySelectorAll('[data-print]').forEach(button =>
     button.addEventListener('click', () => window.print()));
 
+/* 注册 PWA Service Worker（仅在 HTTPS 或 localhost 下生效） */
+if ('serviceWorker' in navigator && (window.isSecureContext || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+    });
+}
+
 /* 微信文本智能识单 */
 document.addEventListener('click', async event => {
     const btn = event.target.closest('[data-parse-btn]');

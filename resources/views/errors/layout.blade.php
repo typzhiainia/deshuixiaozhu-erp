@@ -6,7 +6,7 @@ $brandLogo = rescue(fn () => \App\Services\SystemSettings::logoUrl(), null, fals
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>@yield('title') · {{ $brandName }}</title>
 <link rel="icon" href="{{ $brandLogo ?: '/assets/favicon.svg' }}"@if(!$brandLogo) type="image/svg+xml"@endif>
-<link rel="stylesheet" href="/assets/app.css?v=36">
+<link rel="stylesheet" href="/assets/app.css?v=37">
 <style>
 body{display:grid;place-items:center;min-height:100svh;padding:20px;background:#eef5ef}
 main{width:min(100%,460px);padding:clamp(24px,5vw,38px);background:white;border:1px solid #d8e6dc;border-radius:18px}

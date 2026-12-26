@@ -2,15 +2,41 @@
   "name": "得水小筑 ERP",
   "short_name": "得水ERP",
   "description": "开源生鲜与通用批发订货、进销存、配送溯源与对账管理系统",
+  "lang": "zh-CN",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "portrait-primary",
   "background_color": "#0f1714",
   "theme_color": "#0b7a3c",
   "icons": [
     {
       "src": "/assets/favicon.svg",
       "sizes": "any",
-      "type": "image/svg+xml"
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "工作台",
+      "short_name": "工作台",
+      "url": "/admin/dashboard"
+    },
+    {
+      "name": "商品采购",
+      "short_name": "订货",
+      "url": "/catalog"
+    },
+    {
+      "name": "配送管理",
+      "short_name": "配送",
+      "url": "/admin/deliveries"
+    },
+    {
+      "name": "对账结算",
+      "short_name": "对账",
+      "url": "/admin/accounts"
     }
   ]
 }

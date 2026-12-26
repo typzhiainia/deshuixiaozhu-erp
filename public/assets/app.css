@@ -2882,3 +2882,67 @@ input:hover, select:hover, textarea:hover { border-color: #b7c6be; }
     background: rgba(15, 23, 20, .86);
     color: var(--brand-strong);
 }
+
+/* 移动端原生 App 风格底部 Tab 导航栏（桌面端隐藏） */
+.mobile-app-tabs { display: none; }
+@media (max-width: 760px) {
+    body:not(.login-page) .shell {
+        padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    }
+    .live-order-bar {
+        bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+        z-index: 30;
+    }
+    .mobile-app-tabs {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 40;
+        display: flex;
+        align-items: stretch;
+        justify-content: space-around;
+        padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+        background: rgba(255, 255, 255, .96);
+        backdrop-filter: blur(12px);
+        border-top: 1px solid #d9e4dd;
+        box-shadow: 0 -4px 18px rgba(15, 31, 22, .06);
+    }
+    .mobile-app-tabs a {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        padding: 5px 4px;
+        border-radius: 10px;
+        text-decoration: none;
+        font-size: 11.5px;
+        font-weight: 500;
+        color: #5c7065;
+        transition: color .15s ease, background .15s ease;
+    }
+    .mobile-app-tabs a svg {
+        width: 21px;
+        height: 21px;
+    }
+    .mobile-app-tabs a.is-active {
+        color: var(--brand);
+        background: var(--brand-soft);
+        font-weight: 700;
+    }
+    :root[data-color-scheme="dark"] .mobile-app-tabs {
+        background: rgba(23, 33, 29, .96);
+        border-top-color: #26352f;
+        box-shadow: 0 -4px 18px rgba(0, 0, 0, .28);
+    }
+    :root[data-color-scheme="dark"] .mobile-app-tabs a { color: #9cb0a5; }
+    :root[data-color-scheme="dark"] .mobile-app-tabs a.is-active {
+        color: var(--brand-strong);
+        background: rgba(255, 255, 255, .08);
+    }
+}
+@media print {
+    .mobile-app-tabs { display: none !important; }
+}
