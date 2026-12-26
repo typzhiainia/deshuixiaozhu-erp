@@ -5,7 +5,7 @@ $traceUrl = url('/trace/'.urlencode($batch->lot));
 @endphp
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>热敏标签 · {{ $batch->lot }}</title>
-<script src="/assets/app.js?v=25" defer></script>
+<script src="/assets/app.js?v=26" defer></script>
 <style>
 body{font:13px/1.35 system-ui,-apple-system,sans-serif;margin:16px;background:#f4f7f5;color:#111}
 .toolbar{margin-bottom:16px;display:flex;gap:10px}

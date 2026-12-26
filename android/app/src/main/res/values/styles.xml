@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.DeshuiERP" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorPrimary">#0B7A3C</item>
+        <item name="colorPrimaryDark">#085C2D</item>
+        <item name="colorAccent">#0B7A3C</item>
+    </style>
+</resources>

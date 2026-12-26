@@ -73,7 +73,7 @@ $brandSwatch = \App\Services\SystemSettings::THEMES[$brandTheme]['swatch'] ?? '#
 $buildInfo = $page !== 'login' ? \App\Http\Controllers\UpdateController::currentBuildInfo() : ['version' => '', 'build' => ''];
 @endphp
 <!doctype html>
-<html lang="zh-CN" data-theme="{{ $brandTheme }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf-token" content="{{ csrf_token() }}"><title>{{ $titles[$page] }} · {{ $brandName }}</title><link rel="icon" href="{{ $brandLogo ?: '/assets/favicon.svg' }}"@if(!$brandLogo) type="image/svg+xml"@endif><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="{{ $brandSwatch }}"><link rel="stylesheet" href="/assets/app.css?v=36"><script src="/assets/app.js?v=25" defer></script><script>(function(){try{if(localStorage.getItem('erp_color_scheme')==='dark')document.documentElement.dataset.colorScheme='dark';}catch(e){}})();</script></head>
+<html lang="zh-CN" data-theme="{{ $brandTheme }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf-token" content="{{ csrf_token() }}"><title>{{ $titles[$page] }} · {{ $brandName }}</title><link rel="icon" href="{{ $brandLogo ?: '/assets/favicon.svg' }}"@if(!$brandLogo) type="image/svg+xml"@endif><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="{{ $brandSwatch }}"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="{{ $brandName }}"><link rel="apple-touch-icon" href="{{ $brandLogo ?: '/assets/favicon.svg' }}"><link rel="stylesheet" href="/assets/app.css?v=37"><script src="/assets/app.js?v=26" defer></script><script>(function(){try{if(localStorage.getItem('erp_color_scheme')==='dark')document.documentElement.dataset.colorScheme='dark';}catch(e){}})();</script></head>
 <body class="{{ $page==='login'?'login-page':($admin?'admin-page':'buyer-page') }}{{ $page==='catalog'?' catalog-page':'' }}"@if($page!=='login') data-app-version="{{ $buildInfo['version'] }}" data-app-build="{{ $buildInfo['build'] }}"@endif>
 @if($page==='login')
 @include('portal-pages.login')
@@ -250,6 +250,60 @@ $buildInfo = $page !== 'login' ? \App\Http\Controllers\UpdateController::current
 @include('portal-pages.manage')
 @endif
 </main>
+@php
+    $mobileTabs = match ($role) {
+        'admin' => [
+            ['/admin/dashboard', '工作台', 'dashboard'],
+            ['/admin/orders/new', '订货', 'admin-order'],
+            ['/admin/deliveries', '配送', 'deliveries'],
+            ['/admin/accounts', '对账', 'accounts'],
+        ],
+        'buyer' => [
+            ['/catalog', '订货', 'catalog'],
+            ['/plans', '计划', 'plans'],
+            ['/orders', '订单', 'orders'],
+        ],
+        'driver' => [
+            ['/admin/deliveries', '配送', 'deliveries'],
+            ['/admin/containers', '周转筐', 'containers'],
+        ],
+        'finance' => [
+            ['/admin/inventory', '库存', 'inventory'],
+            ['/admin/accounts', '对账', 'accounts'],
+            ['/admin/finance', '应付', 'finance'],
+            ['/invoices', '发票', 'invoices'],
+        ],
+        default => [],
+    };
+    $mobileTabIcons = [
+        '工作台' => '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/>',
+        '订货' => '<circle cx="9" cy="20" r="1.5"/><circle cx="17" cy="20" r="1.5"/><path d="M3 4h2.5l2.2 11h10.5l2-8H6.5"/>',
+        '配送' => '<path d="M2 7h11v9H2z"/><path d="M13 10h4l3 3v3h-7"/><circle cx="6.5" cy="18" r="1.8"/><circle cx="16.5" cy="18" r="1.8"/>',
+        '对账' => '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+        '计划' => '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/>',
+        '订单' => '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>',
+        '周转筐' => '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 12h18M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+        '库存' => '<path d="M3 9l9-6 9 6v12H3zM7 21V11h10v10"/>',
+        '应付' => '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/>',
+        '发票' => '<path d="M6 2.8h8.5L19 7.3V21H6z"/><path d="M14.5 2.8v4.5H19"/>',
+    ];
+@endphp
+@if(count($mobileTabs) > 1)
+<nav class="mobile-app-tabs no-print" aria-label="移动端主导航">
+    @foreach($mobileTabs as [$tabHref, $tabLabel, $tabPage])
+        @php
+            $tabActive = $page === $tabPage
+                || ($tabPage === 'accounts' && $page === 'statement')
+                || ($tabPage === 'deliveries' && $page === 'detail' && $role !== 'buyer')
+                || ($tabPage === 'orders' && $page === 'detail' && $role === 'buyer');
+        @endphp
+        <a href="{{ $tabHref }}" @class(['is-active' => $tabActive]) @if($tabActive) aria-current="page" @endif>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{!! $mobileTabIcons[$tabLabel] ?? '' !!}</svg>
+            <span>{{ $tabLabel }}</span>
+        </a>
+    @endforeach
+</nav>
+@endif
 <div class="ui-confirm" data-ui-confirm hidden role="alertdialog" aria-modal="true" aria-labelledby="ui-confirm-title">
     <div class="ui-confirm-card">
         <h3 id="ui-confirm-title">确认操作</h3>
