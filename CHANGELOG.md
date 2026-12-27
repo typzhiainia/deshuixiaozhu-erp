@@ -2,11 +2,18 @@
 
 [返回项目介绍](README.md) · [安装与升级](GUIDE.md) · [GitHub 发行版本](https://github.com/typzhiainia/deshuixiaozhu-erp/releases)
 
-当前开发版本为 **V1.4.5**。
+当前开发版本为 **V1.4.6**。
 
 日常修复、功能优化和小幅新增只递增末位版本号，例如 V1.3.1 → V1.3.2 → V1.3.3。重大更新再调整次版本号或主版本号。
 
 ## 版本记录
+
+### V1.4.6 · 多仓库管理、仓间调拨与简易加工/拆零（含出成率核算）
+
+- [x] **多仓库平滑升级**：新增 `warehouses` 表并自动初始化默认「主仓」；`stock_movements` 新增 `warehouse_id`（历史数据自动归入主仓）与 `['warehouse_id', 'product_id', 'id']` 复合索引；`orders` 支持可选 `warehouse_id`；`Inventory` 按 `(仓库, 商品)` 独立核算结存数量与移动加权平均成本；进销存页与导出 Excel 支持按单仓筛选或全仓汇总。
+- [x] **仓间调拨单（`/admin/warehouses`）**：支持总仓/分仓/冷库/不良品仓管理与多行调拨单；调拨按调出仓当前均价扣减 `transfer_out` 并以等额成本记入调入仓 `transfer_in`（不虚增毛利与损耗）；支持幂等防重与作废反向冲回（调入仓剩余不足时拦截）。
+- [x] **简易加工/拆零单与配方（`/admin/processing`）**：支持「毛菜→净菜」加工损耗核算、「整箱→散件」拆零及组合配菜；新增 `process_recipes` 常用配方模板；加工单按 `process_out` 扣减领料成本并叠加附加加工费，按产出数量 × 成本权重精确分摊至各成品 `process_in`（分尾差精确归整到分），自动计算出成率并支持作废反向冲回。
+- [x] **升级保护与测试**：`Updater::snapshot()` 纳入 7 张新表；新增 `tests/v146.php` 回归测试并接入 `tests/run.sh`。
 
 ### V1.4.5 · 改密/重置密码立即踢出所有旧会话
 

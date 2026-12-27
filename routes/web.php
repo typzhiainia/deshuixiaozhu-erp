@@ -111,6 +111,14 @@ Route::middleware(['auth','role:admin'])->prefix('admin')->group(function () {
     Route::post('/orders/{id}/cancel',[OrderController::class,'adminCancel'])->whereNumber('id');
     Route::post('/orders/{id}/driver',[StaffController::class,'assign'])->whereNumber('id');
     Route::post('/deliveries/batch-driver',[StaffController::class,'batchAssign']);
+    Route::post('/warehouses',[\App\Http\Controllers\WarehouseController::class,'store']);
+    Route::post('/warehouses/{id}',[\App\Http\Controllers\WarehouseController::class,'update'])->whereNumber('id');
+    Route::post('/warehouses/transfers',[\App\Http\Controllers\WarehouseController::class,'transfer']);
+    Route::post('/warehouses/transfers/{id}/void',[\App\Http\Controllers\WarehouseController::class,'voidTransfer'])->whereNumber('id');
+    Route::post('/processing',[\App\Http\Controllers\ProcessController::class,'store']);
+    Route::post('/processing/{id}/void',[\App\Http\Controllers\ProcessController::class,'void'])->whereNumber('id');
+    Route::post('/processing/recipes',[\App\Http\Controllers\ProcessController::class,'storeRecipe']);
+    Route::post('/processing/recipes/{id}/toggle',[\App\Http\Controllers\ProcessController::class,'toggleRecipe'])->whereNumber('id');
 });
 Route::middleware(['auth','role:admin,driver,finance'])->prefix('admin')->group(function () {
     Route::get('/containers',[\App\Http\Controllers\ContainerController::class,'index']);
@@ -133,6 +141,8 @@ Route::middleware(['auth','role:admin,driver'])->prefix('admin')->group(function
 Route::middleware(['auth','role:admin,finance'])->prefix('admin')->group(function () {
     Route::get('/inventory',[\App\Http\Controllers\InventoryController::class,'index']);
     Route::get('/inventory/export',[\App\Http\Controllers\InventoryController::class,'export']);
+    Route::get('/warehouses',[\App\Http\Controllers\WarehouseController::class,'index']);
+    Route::get('/processing',[\App\Http\Controllers\ProcessController::class,'index']);
     Route::get('/finance',[\App\Http\Controllers\FinanceController::class,'index']);
     Route::get('/finance/export',[\App\Http\Controllers\FinanceController::class,'export']);
     Route::get('/finance/suppliers/{id}/export',[\App\Http\Controllers\FinanceController::class,'supplierExport'])->whereNumber('id');

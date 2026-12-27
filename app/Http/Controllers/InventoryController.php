@@ -19,18 +19,43 @@ class InventoryController
         $data = $request->validate([
             'month' => 'nullable|date_format:Y-m',
             'product' => 'nullable|integer|exists:products,id',
+            'warehouse' => 'nullable|integer|exists:warehouses,id',
             'low_stock' => 'nullable|in:1',
         ]);
         $month = $data['month'] ?? now()->format('Y-m');
         $start = Carbon::createFromFormat('!Y-m', $month);
         $end = $start->copy()->addMonth();
         $selected = isset($data['product']) ? (int) $data['product'] : null;
+        $selectedWarehouse = isset($data['warehouse']) ? (int) $data['warehouse'] : null;
         $onlyLowStock = !empty($data['low_stock']);
 
+        $warehouses = DB::table('warehouses')->orderByDesc('is_default')->orderByDesc('active')->orderBy('id')->get();
         $products = DB::table('products')->orderByDesc('active')->orderBy('name')->get();
         $suppliers = DB::table('upstream_suppliers')->where('active', true)->orderBy('name')->get();
-        $latest = DB::table('stock_movements')->selectRaw('MAX(id)')->groupBy('product_id');
-        $allStock = DB::table('stock_movements')->whereIn('id', $latest)->get()->keyBy('product_id');
+
+        // Latest balance per (warehouse_id, product_id); aggregate across warehouses when viewing all.
+        $latest = DB::table('stock_movements')
+            ->when($selectedWarehouse, fn ($q) => $q->where('warehouse_id', $selectedWarehouse))
+            ->selectRaw('MAX(id)')
+            ->groupBy('warehouse_id', 'product_id');
+        $latestRows = DB::table('stock_movements')->whereIn('id', $latest)->get();
+        $allStock = collect();
+        foreach ($latestRows as $row) {
+            $pid = (int) $row->product_id;
+            if (!$allStock->has($pid)) {
+                $allStock->put($pid, (object) [
+                    'id' => (int) $row->id,
+                    'product_id' => $pid,
+                    'warehouse_id' => (int) $row->warehouse_id,
+                    'balance' => (int) $row->balance,
+                    'balance_cents' => (int) $row->balance_cents,
+                ]);
+            } else {
+                $agg = $allStock->get($pid);
+                $agg->balance += (int) $row->balance;
+                $agg->balance_cents += (int) $row->balance_cents;
+            }
+        }
         $totalTracked = $allStock->count();
         $stock = $selected ? $allStock->only([$selected]) : $allStock;
 
@@ -46,12 +71,14 @@ class InventoryController
         $historyQuery = DB::table('stock_movements as m')
             ->where('m.created_at', '>=', $start)->where('m.created_at', '<', $end)
             ->when($selected, fn ($q) => $q->where('m.product_id', $selected))
+            ->when($selectedWarehouse, fn ($q) => $q->where('m.warehouse_id', $selectedWarehouse))
             ->join('products as p', 'p.id', '=', 'm.product_id')
             ->join('users as u', 'u.id', '=', 'm.user_id')
+            ->leftJoin('warehouses as w', 'w.id', '=', 'm.warehouse_id')
             ->leftJoin('upstream_suppliers as s', 's.id', '=', 'm.supplier_id')
             ->leftJoin('order_lines as l', 'l.id', '=', 'm.order_line_id')
             ->leftJoin('orders as o', 'o.id', '=', 'l.order_id')
-            ->select('m.*', 'p.name', 'p.spec', 'p.measure', 'u.name as actor', 's.name as supplier', 'o.number', 'l.order_id')
+            ->select('m.*', 'p.name', 'p.spec', 'p.measure', 'u.name as actor', 'w.name as warehouse_name', 's.name as supplier', 'o.number', 'l.order_id')
             ->latest('m.id');
 
         $sales = DB::table('orders as o')->join('order_lines as l', 'o.id', '=', 'l.order_id')
@@ -94,10 +121,12 @@ class InventoryController
         $shrinkage = -(int) DB::table('stock_movements')
             ->where('created_at', '>=', $start)->where('created_at', '<', $end)
             ->when($selected, fn ($q) => $q->where('product_id', $selected))
+            ->when($selectedWarehouse, fn ($q) => $q->where('warehouse_id', $selectedWarehouse))
             ->whereIn('kind', ['loss', 'short', 'gain', 'return_loss'])
             ->sum('value_cents');
 
         return compact(
+            'warehouses', 'selectedWarehouse',
             'products', 'suppliers', 'allStock', 'stock', 'totalTracked',
             'lowStockCount', 'onlyLowStock', 'historyQuery',
             'revenue', 'netRevenue', 'taxAmount', 'cost', 'missing', 'shrinkage', 'month', 'selected'
@@ -135,11 +164,12 @@ class InventoryController
             ];
         }
 
-        $historyRows = [['流水号', '登记时间', '业务类型', '商品名称', '规格', '计量单位', '数量变动', '入库单价（元）', '价值变动（元）', '变动后结存', '来源单号/供应商', '经办人', '备注']];
+        $historyRows = [['流水号', '登记时间', '仓库', '业务类型', '商品名称', '规格', '计量单位', '数量变动', '入库单价（元）', '价值变动（元）', '变动后结存', '来源单号/供应商', '经办人', '备注']];
         foreach ($ctx['historyQuery']->cursor() as $m) {
             $historyRows[] = [
                 (int) $m->id,
                 (string) $m->created_at,
+                $m->warehouse_name ?? '主仓',
                 Inventory::LABELS[$m->kind] ?? $m->kind,
                 $m->name,
                 $m->spec,
@@ -165,6 +195,7 @@ class InventoryController
     {
         $data = $request->validate([
             'token' => 'required|uuid',
+            'warehouse_id' => 'nullable|integer|exists:warehouses,id',
             'kind' => ['required', Rule::in(array_keys(Inventory::MANUAL))],
             'product_id' => 'required|integer|exists:products,id',
             'quantity' => ['required', 'numeric', 'min:0.01', 'regex:/^\d{1,6}(\.\d{1,2})?$/D'],
@@ -173,11 +204,13 @@ class InventoryController
             'note' => 'required_if:kind,loss,return,short,gain|nullable|string|max:200',
             'filter_month' => 'nullable|date_format:Y-m',
             'filter_product' => 'nullable|integer|exists:products,id',
+            'filter_warehouse' => 'nullable|integer|exists:warehouses,id',
         ]);
         Inventory::record($data, $request->user()->id);
         $query = array_filter([
             'month' => $data['filter_month'] ?? null,
             'product' => $data['filter_product'] ?? null,
+            'warehouse' => $data['filter_warehouse'] ?? null,
         ]);
 
         return redirect('/admin/inventory'.($query ? '?'.http_build_query($query) : ''))->with('message', '库存流水已登记。');
@@ -187,6 +220,7 @@ class InventoryController
     {
         $data = $request->validate([
             'token' => 'required|uuid',
+            'warehouse_id' => 'nullable|integer|exists:warehouses,id',
             'counts' => 'required|array|max:1000',
             'note' => 'required|string|max:200',
             'filter_month' => 'nullable|date_format:Y-m',
@@ -202,8 +236,9 @@ class InventoryController
             throw ValidationException::withMessages(['counts' => '请至少填写一种商品的实盘数量。']);
         }
 
-        $res = Inventory::stocktake($counted, $data['token'], $data['note'], $request->user()->id);
-        $query = array_filter(['month' => $data['filter_month'] ?? null]);
+        $whId = !empty($data['warehouse_id']) ? (int) $data['warehouse_id'] : null;
+        $res = Inventory::stocktake($counted, $data['token'], $data['note'], $request->user()->id, $whId);
+        $query = array_filter(['month' => $data['filter_month'] ?? null, 'warehouse' => $whId]);
         $msg = $res['adjusted'] > 0
             ? sprintf('盘点已完成：共调整 %d 种商品（盘盈 %d 种、盘亏 %d 种）。', $res['adjusted'], $res['gain'], $res['short'])
             : '盘点已核对：所填商品实盘数与账面一致，无需生成损益调整。';

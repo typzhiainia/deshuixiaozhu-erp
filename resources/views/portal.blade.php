@@ -7,8 +7,10 @@ $canSeePrices = $user?->canSeePrices();
 $canReadInvoices = $user?->canReadInvoices();
 $roleLabel = \App\Models\User::STAFF_ROLES[$role] ?? ($admin?'管理员端':'单位采购端');
 $status=['submitted'=>'已下单','delivered'=>'已完成','cancelled'=>'已撤单','dispatching'=>'配送中'];
-$titles=['returns'=>'售后退货','certificates'=>'供应商资质','api-tokens'=>'开放API','containers'=>'周转筐借还','updates'=>'版本更新','inventory'=>'进销存','management'=>'经营驾驶舱','finance'=>'应付及费用','admin-order'=>'代客下单','dashboard'=>'工作台','login'=>'账号登录','catalog'=>'商品采购','plans'=>'采购计划','deliveries'=>'配送管理','upstream'=>'供应商管理','statistics'=>'采购统计','orders'=>'订单管理','detail'=>'订货详情','summary'=>'采购汇总','manage'=>'基础设置','accounts'=>'对账结算','supplier'=>'合同与追溯','statement'=>'月度对账单','invoices'=>$admin?'发票管理':'我的发票'];
+$titles=['warehouses'=>'仓库调拨','processing'=>'加工拆零','returns'=>'售后退货','certificates'=>'供应商资质','api-tokens'=>'开放API','containers'=>'周转筐借还','updates'=>'版本更新','inventory'=>'进销存','management'=>'经营驾驶舱','finance'=>'应付及费用','admin-order'=>'代客下单','dashboard'=>'工作台','login'=>'账号登录','catalog'=>'商品采购','plans'=>'采购计划','deliveries'=>'配送管理','upstream'=>'供应商管理','statistics'=>'采购统计','orders'=>'订单管理','detail'=>'订货详情','summary'=>'采购汇总','manage'=>'基础设置','accounts'=>'对账结算','supplier'=>'合同与追溯','statement'=>'月度对账单','invoices'=>$admin?'发票管理':'我的发票'];
 $navIcons=[
+'仓库调拨'=>'<path d="M3 7l9-4 9 4v10l-9 4-9-4V7z"/><path d="M3 7l9 4 9-4M12 11v10"/>',
+'加工拆零'=>'<path d="M14 7l3-3 3 3-3 3-3-3zM4 20l9-9M8 4l3 3M4 8l3 3M16 14l4 4M14 18l4-4"/>',
 '版本更新'=>'<path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6M12 16V8m-3 3 3-3 3 3"/>',
 '经营驾驶舱'=>'<path d="M4 18V8"/><path d="M9 18V5"/><path d="M14 18v-7"/><path d="M19 18v-4"/><path d="M2 18h20"/>',
 '应付及费用'=>'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/><path d="M7 15h4"/>',
@@ -37,7 +39,7 @@ $chevron='<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="curre
 $navGroups=$admin
     ? [
         ['label'=>'概览','items'=>[['/admin/dashboard','工作台'],['/admin/management','经营驾驶舱']]],
-        ['label'=>'采购与履约','items'=>[['/admin/summary','采购汇总'],['/admin/inventory','进销存'],['/admin/deliveries','配送管理'],['/admin/containers','周转筐借还'],['/admin/returns','售后退货'],['/admin/supplier','合同与追溯']]],
+        ['label'=>'采购与履约','items'=>[['/admin/summary','采购汇总'],['/admin/inventory','进销存'],['/admin/warehouses','仓库调拨'],['/admin/processing','加工拆零'],['/admin/deliveries','配送管理'],['/admin/containers','周转筐借还'],['/admin/returns','售后退货'],['/admin/supplier','合同与追溯']]],
         ['label'=>'结算中心','items'=>[['/invoices','发票管理'],['/admin/accounts','对账结算'],['/admin/finance','应付及费用']]],
         ['label'=>'资源管理','items'=>[['/admin/upstream-suppliers','供应商管理'],['/admin/certificates','供应商资质'],['/admin/api-tokens','开放API'],['/admin/manage','基础设置'],['/admin/updates','版本更新']]],
         ['label'=>'数据分析','items'=>[['/admin/statistics','采购统计']]],
@@ -54,7 +56,7 @@ $navGroups=$admin
 
     ];
 if ($role === 'driver') $navGroups = [['label'=>'采购与履约','items'=>[['/admin/deliveries','配送管理'],['/admin/containers','周转筐借还']]]];
-if ($role === 'finance') $navGroups = [['label'=>'采购与履约','items'=>[['/admin/inventory','进销存'],['/admin/containers','周转筐借还'],['/admin/returns','售后退货']]],['label'=>'结算中心','items'=>[['/admin/accounts','对账结算'],['/admin/finance','应付及费用'],['/invoices','发票管理']]]];
+if ($role === 'finance') $navGroups = [['label'=>'采购与履约','items'=>[['/admin/inventory','进销存'],['/admin/warehouses','仓库调拨'],['/admin/processing','加工拆零'],['/admin/containers','周转筐借还'],['/admin/returns','售后退货']]],['label'=>'结算中心','items'=>[['/admin/accounts','对账结算'],['/admin/finance','应付及费用'],['/invoices','发票管理']]]];
 if ($role === 'unit_finance') $navGroups = [['label'=>'单位财务','items'=>[['/invoices','我的发票']]]];
 $isActive=function(string $path,array $options)use($page,$admin){
     if (isset($options['status'])) {
@@ -217,6 +219,10 @@ $buildInfo = $page !== 'login' ? \App\Http\Controllers\UpdateController::current
 @include('statement')
 @elseif($page==='inventory')
 @include('inventory')
+@elseif($page==='warehouses')
+@include('warehouses')
+@elseif($page==='processing')
+@include('processing')
 @elseif($page==='containers')
 @include('containers')
 @elseif($page==='returns')

@@ -132,6 +132,8 @@ class Updater
             'delivery_batches','purchase_plans','settings','container_movements',
             'return_orders','supplier_certificates','payment_proofs','api_tokens',
             'operation_logs','product_favorites',
+            'warehouses','stock_transfers','stock_transfer_lines',
+            'process_recipes','process_recipe_lines','process_orders','process_order_lines',
         ];
         $sums = [
             'receipts' => 'amount_cents',
