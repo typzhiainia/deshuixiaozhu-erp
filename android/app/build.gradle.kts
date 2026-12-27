@@ -4,7 +4,7 @@ plugins {
 }
 
 val appVersionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 1
-val appVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.4.4"
+val appVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.4.5"
 
 val keystorePath = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
 val keystorePassword = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }

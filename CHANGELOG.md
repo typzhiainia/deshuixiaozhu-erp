@@ -2,11 +2,18 @@
 
 [返回项目介绍](README.md) · [安装与升级](GUIDE.md) · [GitHub 发行版本](https://github.com/typzhiainia/deshuixiaozhu-erp/releases)
 
-当前开发版本为 **V1.4.4**。
+当前开发版本为 **V1.4.5**。
 
 日常修复、功能优化和小幅新增只递增末位版本号，例如 V1.3.1 → V1.3.2 → V1.3.3。重大更新再调整次版本号或主版本号。
 
 ## 版本记录
+
+### V1.4.5 · 改密/重置密码立即踢出所有旧会话
+
+- [x] **全局会话版本校验（兼容 `file` 会话驱动）**：`users` 表新增 `auth_version` 字段（默认 `1`），`RequireRole` 中间件校验会话与数据库中的 `auth_version` 是否一致；不一致时立即登出并销毁旧会话（网页端跳转 `/login` 并提示「密码已变更，请重新登录。」，JSON 接口返回 `401`）。
+- [x] **自助改密保留当前设备**：`SessionController::authenticate()` 登录时写入 `auth_version`；`updatePassword()` 改密时递增 `auth_version` 并同步更新当前会话，使当前设备保持登录、其余旧设备立即失效。
+- [x] **全入口重置密码联动**：管理员重置岗位账号（`StaffController`）、重置客户采购账号（`SetupController`，同时补齐清除 `remember_token`）及命令行 `procurement:password` 重置后均同步递增 `auth_version`，立刻踢出目标账号的全部历史会话。
+- [x] **停用账号 JSON 响应优化**：`RequireRole` 在停用或无效会话访问 JSON 接口时返回 `401` JSON 而非 `302` 跳转登录页。
 
 ### V1.4.4 · 全仓库深度审计修复、死锁与越权加固、PWA/Android 与前端体验完善
 

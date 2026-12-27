@@ -38,6 +38,7 @@ class StaffController
                 if (!empty($data['account_password'])) {
                     $staff->password = $data['account_password'];
                     $staff->setRememberToken(null);
+                    $staff->auth_version = ((int) ($staff->auth_version ?: 1)) + 1;
                 }
                 $staff->save();
                 OperationLog::record($request->user()->id, '保存岗位账号', $staff->username,

@@ -712,8 +712,16 @@ class SetupController
                 $unit = $id ?: DB::table('units')->insertGetId($values + ['created_at' => now()]);
                 $account = ['username' => $data['username'], 'name' => $data['name'], 'role' => 'buyer', 'active' => $data['active'], 'unit_id' => $unit];
                 if (!empty($data['account_password'])) $account['password'] = $data['account_password'];
-                if ($buyerRow) $buyerRow->update($account);
-                else User::create($account);
+                if ($buyerRow) {
+                    $buyerRow->fill($account);
+                    if (!empty($data['account_password'])) {
+                        $buyerRow->setRememberToken(null);
+                        $buyerRow->auth_version = ((int) ($buyerRow->auth_version ?: 1)) + 1;
+                    }
+                    $buyerRow->save();
+                } else {
+                    User::create($account);
+                }
                 OperationLog::record($request->user()->id, $id ? '更新客户单位' : '新增客户单位', $data['name'], [
                     '单位ID' => $unit,
                     '原折扣率(bp)' => $existingUnit?->discount_bp,

@@ -19,6 +19,7 @@ class SessionController
             throw ValidationException::withMessages(['username'=>'账号或密码不正确。']);
         }
         $request->session()->regenerate();
+        $request->session()->put('auth_version', (int) ($request->user()->auth_version ?: 1));
         return redirect('/');
     }
 
@@ -46,8 +47,10 @@ class SessionController
         }
         $user->password = $data['password'];
         $user->setRememberToken(null);
+        $user->auth_version = ((int) ($user->auth_version ?: 1)) + 1;
         $user->save();
         $request->session()->regenerate();
+        $request->session()->put('auth_version', (int) $user->auth_version);
         OperationLog::record($user->id, '修改登录密码', $user->username, []);
 
         return back()->with('message', '登录密码已更新。');

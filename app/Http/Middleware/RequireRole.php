@@ -13,7 +13,18 @@ class RequireRole
             Auth::logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
-            return redirect()->route('login');
+            return $request->expectsJson()
+                ? response()->json(['error' => 'Unauthorized'], 401)
+                : redirect()->route('login');
+        }
+        $expectedVersion = (int) ($user->auth_version ?: 1);
+        if ((int) $request->session()->get('auth_version', 1) !== $expectedVersion) {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+            return $request->expectsJson()
+                ? response()->json(['error' => 'Session expired'], 401)
+                : redirect()->route('login')->withErrors(['username' => '密码已变更，请重新登录。']);
         }
         abort_unless(in_array($user->role, $roles, true), 403);
         $response = $next($request);

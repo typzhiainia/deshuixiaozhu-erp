@@ -25,6 +25,6 @@ class User extends Authenticatable
     protected $hidden = ['password', 'remember_token'];
     protected function casts(): array
     {
-        return ['active'=>'boolean', 'password'=>'hashed', 'unit_id'=>'integer'];
+        return ['active'=>'boolean', 'password'=>'hashed', 'unit_id'=>'integer', 'auth_version'=>'integer'];
     }
 }

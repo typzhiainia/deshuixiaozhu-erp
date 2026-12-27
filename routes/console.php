@@ -31,6 +31,7 @@ Artisan::command('procurement:password {username}', function () {
     }
     $user->password = $p;
     $user->setRememberToken(null);
+    $user->auth_version = ((int) ($user->auth_version ?: 1)) + 1;
     $user->save();
     \App\Services\OperationLog::record($user->id, '命令行重置密码', $user->username, []);
     $this->info('密码已重置。');
