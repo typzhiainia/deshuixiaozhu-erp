@@ -1,3 +1,6 @@
+@php
+    $batchesEditable = ($canFulfill ?? false) && $order->status === 'submitted' && !$order->statement_id;
+@endphp
 <section class="panel no-print">
     <h2>批次与质检凭证</h2>
     <div class="table-wrap"><table>
@@ -6,8 +9,8 @@
         @forelse($batches as $batch)
             <tr><td>{{ $lines->firstWhere('id',$batch->order_line_id)?->name ?? '已删除商品' }}</td><td>{{ $batch->lot }}</td>
             <td>{{ \App\Services\Quantity::show($batch->quantity) }}</td><td>{{ $batch->expires_on ?: '长期 / 不限' }}</td>
-            <td>@if($batch->document_path)<a href="/admin/supplier/batches/{{ $batch->id }}/document">下载</a> · @endif<a href="/admin/supplier/batches/{{ $batch->id }}/label" target="_blank">标签</a> · <a href="/trace/{{ urlencode($batch->lot) }}" target="_blank">溯源</a></td>
-            <td>@if($deliverable)
+            <td>@if($batch->document_path)<a href="/admin/supplier/batches/{{ $batch->id }}/document">下载</a> · @endif<a href="/admin/supplier/batches/{{ $batch->id }}/label" target="_blank" rel="noopener">标签</a> · <a href="/trace/{{ rawurlencode($batch->lot) }}" target="_blank" rel="noopener">溯源</a></td>
+            <td>@if($batchesEditable)
                 <form method="post" action="/admin/orders/{{ $order->id }}/batches/{{ $batch->id }}/remove" class="filter">@csrf
                     <input name="reason" required maxlength="200" placeholder="撤销原因" aria-label="撤销原因"><button class="danger">撤销批次</button>
                 </form>
@@ -15,7 +18,7 @@
         @empty<tr><td colspan="6">暂无批次。</td></tr>@endforelse
         </tbody>
     </table></div>
-    @if($deliverable)
+    @if($batchesEditable)
     <form class="form-grid" method="post" enctype="multipart/form-data" action="/admin/orders/{{ $order->id }}/batches">@csrf
         <label>订单商品<select name="line_id" required>
             @foreach($lines->where('requested','>',0) as $line)

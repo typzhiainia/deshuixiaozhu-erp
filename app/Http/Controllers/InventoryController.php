@@ -94,7 +94,7 @@ class InventoryController
         $shrinkage = -(int) DB::table('stock_movements')
             ->where('created_at', '>=', $start)->where('created_at', '<', $end)
             ->when($selected, fn ($q) => $q->where('product_id', $selected))
-            ->whereIn('kind', ['loss', 'short', 'gain'])
+            ->whereIn('kind', ['loss', 'short', 'gain', 'return_loss'])
             ->sum('value_cents');
 
         return compact(
@@ -130,7 +130,7 @@ class InventoryController
                 $p->active ? '可订' : '已下架',
                 $row ? $row->balance / 100 : '未建账',
                 (($p->safety_stock ?? 0) > 0) ? $p->safety_stock / 100 : 0,
-                $row?->balance ? round($row->balance_cents / $row->balance, 2) : '',
+                $row?->balance ? Inventory::unitCostCents((int) $row->balance_cents, (int) $row->balance) / 100 : '',
                 $row ? $row->balance_cents / 100 : '',
             ];
         }

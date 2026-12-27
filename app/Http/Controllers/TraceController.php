@@ -24,7 +24,7 @@ class TraceController
             ->leftJoin('upstream_suppliers as s', 's.id', '=', 'p.default_supplier_id')
             ->where('b.lot', $cleanLot)
             ->where('o.status', '!=', 'cancelled')
-            ->select('b.id', 'b.lot', 'b.quantity', 'b.expires_on', 'b.document_path', 'l.name as product_name', 'l.spec', 'l.measure', 'o.delivery_date', 's.id as supplier_id', 's.name as supplier_name')
+            ->select('b.id', 'b.lot', 'b.quantity', 'b.expires_on', 'l.name as product_name', 'l.spec', 'l.measure', 'o.delivery_date', 's.id as supplier_id', 's.name as supplier_name')
             ->get();
 
         $supplierIds = $batches->pluck('supplier_id')->filter()->unique()->values();
@@ -32,7 +32,7 @@ class TraceController
             ? DB::table('supplier_certificates')
                 ->whereIn('supplier_id', $supplierIds)
                 ->orderBy('expires_on')
-                ->get(['id', 'supplier_id', 'doc_type', 'doc_no', 'expires_on'])
+                ->get(['id', 'supplier_id', 'doc_type', 'expires_on'])
             : collect();
 
         return view('trace', [
@@ -133,7 +133,7 @@ class TraceController
     public function downloadCertificate(int $id)
     {
         $cert = DB::table('supplier_certificates')->find($id);
-        abort_unless($cert && $cert->file_path && str_starts_with($cert->file_path, 'supplier-certs/'), 404);
+        abort_unless($cert && $cert->file_path && str_starts_with($cert->file_path, 'supplier-certs/') && !str_contains($cert->file_path, '..'), 404);
         $disk = Storage::disk('local');
         abort_unless($disk->exists($cert->file_path), 404);
         return $disk->response($cert->file_path, null, ['X-Content-Type-Options' => 'nosniff']);

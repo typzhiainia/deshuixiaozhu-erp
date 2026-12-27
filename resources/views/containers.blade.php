@@ -126,7 +126,7 @@
 </section>
 
 @if($units->isNotEmpty())
-<div class="ui-drawer" id="drawer-container" @if($errors->hasAny(['unit_id','container_name','kind','quantity','occurred_on'])) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-container-title">
+<div class="ui-drawer" id="drawer-container" @if($errors->hasAny(['unit_id','container_name','kind','quantity','occurred_on','note','token'])) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-container-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">

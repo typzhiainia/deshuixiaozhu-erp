@@ -1,5 +1,5 @@
 /* 得水小筑 ERP Service Worker：静态资源加速 + 断网提示 + 升级自动清缓存 */
-const CACHE_NAME = 'deshui-erp-static-v1';
+const CACHE_NAME = 'deshui-erp-static-v2';
 const STATIC_ASSETS = [
     '/assets/favicon.svg',
     '/manifest.webmanifest',
@@ -39,8 +39,22 @@ self.addEventListener('fetch', event => {
     if (url.origin !== self.location.origin) return;
     if (url.pathname.startsWith('/api/') || url.pathname === '/app-version') return;
 
-    // 仅缓存静态资源（CSS/JS/SVG/Manifest），避免缓存业务数据或 CSRF Token
-    if (url.pathname.startsWith('/assets/') || url.pathname === '/manifest.webmanifest') {
+    // Manifest 使用网络优先策略，避免更新后长期停留在旧缓存
+    if (url.pathname === '/manifest.webmanifest') {
+        event.respondWith(
+            fetch(req).then(resp => {
+                if (resp && resp.status === 200 && resp.type === 'basic') {
+                    const copy = resp.clone();
+                    caches.open(CACHE_NAME).then(cache => cache.put(req, copy));
+                }
+                return resp;
+            }).catch(() => caches.match(req).then(cached => cached || new Response('', { status: 504 })))
+        );
+        return;
+    }
+
+    // 仅缓存静态资源（CSS/JS/SVG），避免缓存业务数据或 CSRF Token
+    if (url.pathname.startsWith('/assets/')) {
         event.respondWith(
             caches.match(req).then(cached => {
                 const network = fetch(req).then(resp => {
@@ -49,7 +63,7 @@ self.addEventListener('fetch', event => {
                         caches.open(CACHE_NAME).then(cache => cache.put(req, copy));
                     }
                     return resp;
-                }).catch(() => cached);
+                }).catch(() => cached || new Response('', { status: 504 }));
                 return cached || network;
             })
         );

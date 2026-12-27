@@ -30,6 +30,7 @@
             @forelse($suppliers as $entry)
                 @php
                     $fill = json_encode([
+                        'edit_id' => (string) $entry->id,
                         'name' => $entry->name,
                         'category' => $entry->category,
                         'contact' => $entry->contact ?? '',
@@ -66,10 +67,11 @@
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">
-            <h3 id="drawer-upstream-title">新增上游供应商</h3>
+            <h3 id="drawer-upstream-title">{{ old('edit_id') ? '编辑上游供应商' : '新增上游供应商' }}</h3>
             <button type="button" class="ui-drawer-close" data-drawer-close aria-label="关闭">×</button>
         </header>
-        <form method="post" action="/admin/upstream-suppliers" data-default-action="/admin/upstream-suppliers" class="ui-drawer-body">@csrf
+        <form method="post" action="{{ old('edit_id') ? '/admin/upstream-suppliers/'.old('edit_id') : '/admin/upstream-suppliers' }}" data-default-action="/admin/upstream-suppliers" class="ui-drawer-body">@csrf
+            <input type="hidden" name="edit_id" value="{{ old('edit_id', '') }}">
             <div class="ui-drawer-fields">
                 <label>供应商名称<input name="name" required maxlength="120" value="{{ old('name') }}" placeholder="如：绿源蔬菜基地"></label>
                 <label>供货类别<input name="category" required maxlength="100" value="{{ old('category') }}" placeholder="如：叶菜类、干调粮油"></label>

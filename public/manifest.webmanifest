@@ -19,24 +19,9 @@
   ],
   "shortcuts": [
     {
-      "name": "工作台",
-      "short_name": "工作台",
-      "url": "/admin/dashboard"
-    },
-    {
-      "name": "商品采购",
-      "short_name": "订货",
-      "url": "/catalog"
-    },
-    {
-      "name": "配送管理",
-      "short_name": "配送",
-      "url": "/admin/deliveries"
-    },
-    {
-      "name": "对账结算",
-      "short_name": "对账",
-      "url": "/admin/accounts"
+      "name": "首页",
+      "short_name": "首页",
+      "url": "/"
     }
   ]
 }

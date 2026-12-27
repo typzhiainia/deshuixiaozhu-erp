@@ -65,7 +65,7 @@ use App\Services\Quantity;
                     <td>
                         @if(!$r->voided_at)
                             <form method="post" action="/admin/returns/{{ $r->id }}/void" data-confirm="确定作废退货单 {{ $r->number }}？" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">@csrf
-                                <input class="return-void-input" name="reason" maxlength="200" required placeholder="作废原因" value="{{ old('reason') }}">
+                                <input class="return-void-input" name="reason" maxlength="200" required placeholder="作废原因">
                                 <button class="row-action-btn is-danger">作废</button>
                             </form>
                         @else
@@ -83,7 +83,7 @@ use App\Services\Quantity;
 </section>
 
 @if($units->isNotEmpty())
-<div class="ui-drawer" id="drawer-return" @if($errors->hasAny(['unit_id','product_id','product_name','quantity','amount','disposition','occurred_on'])) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-return-title">
+<div class="ui-drawer" id="drawer-return" @if($errors->hasAny(['unit_id','product_id','product_name','quantity','amount','disposition','occurred_on','reason'])) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-return-title">
     <div class="ui-drawer-backdrop" data-drawer-close></div>
     <div class="ui-drawer-panel">
         <header class="ui-drawer-head">

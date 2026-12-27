@@ -380,7 +380,7 @@ class SetupController
         }
 
         $defaultTaxBp = (int) SystemSettings::get('default_tax_rate_bp');
-        $suppliersByName = DB::table('upstream_suppliers')->pluck('id', 'name');
+        $suppliersByName = DB::table('upstream_suppliers')->get(['id', 'name'])->keyBy(fn ($s) => mb_strtolower($s->name));
         $parsed = [];
         $seenIds = [];
         $seenSkus = [];
@@ -459,7 +459,7 @@ class SetupController
                 }
             }
 
-            $taxText = rtrim($read('tax_rate'), '%');
+            $taxText = trim(rtrim($read('tax_rate'), '%'));
             $taxRateBp = $defaultTaxBp;
             if ($taxText !== '') {
                 try {
@@ -485,10 +485,11 @@ class SetupController
             $supplierText = $read('supplier');
             $supplierId = null;
             if ($supplierText !== '') {
-                if (!$suppliersByName->has($supplierText)) {
+                $supplierKey = mb_strtolower($supplierText);
+                if (!$suppliersByName->has($supplierKey)) {
                     throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：未找到供应商“{$supplierText}”，请先在供应商管理中添加。"]);
                 }
-                $supplierId = (int) $suppliersByName->get($supplierText);
+                $supplierId = (int) $suppliersByName->get($supplierKey)->id;
             }
 
             $activeText = $read('active');
@@ -590,11 +591,10 @@ class SetupController
 
                 foreach ($resolved as [$row, $existing]) {
                     $lineNo = $row['line'];
+                    $rowTuple = json_encode([mb_strtolower($row['name']), mb_strtolower($row['spec']), mb_strtolower($row['measure'])], JSON_UNESCAPED_UNICODE);
                     if ($existing) {
-                        $tupleConflict = DB::table('products')
-                            ->where(['name' => $row['name'], 'spec' => $row['spec'], 'measure' => $row['measure']])
-                            ->where('id', '!=', $existing->id)->exists();
-                        if ($tupleConflict) {
+                        $tupleOwner = $byTuple[$rowTuple] ?? null;
+                        if ($tupleOwner && (int) $tupleOwner->id !== (int) $existing->id) {
                             throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：已存在相同名称、规格与计量单位的其它商品。"]);
                         }
                     }
@@ -632,6 +632,7 @@ class SetupController
                         if ($nextSku !== null) {
                             $bySku->put(mb_strtolower($nextSku), (object) ['id' => $newId, 'sku' => $nextSku]);
                         }
+                        $byTuple[$rowTuple] = (object) ['id' => $newId];
                         $created++;
                         continue;
                     }
@@ -651,6 +652,11 @@ class SetupController
                     if ($nextSku !== null) {
                         $bySku->put(mb_strtolower($nextSku), (object) ['id' => $existing->id, 'sku' => $nextSku]);
                     }
+                    $oldTuple = json_encode([mb_strtolower($existing->name), mb_strtolower($existing->spec), mb_strtolower($existing->measure)], JSON_UNESCAPED_UNICODE);
+                    if ($oldTuple !== $rowTuple && isset($byTuple[$oldTuple]) && (int) $byTuple[$oldTuple]->id === (int) $existing->id) {
+                        unset($byTuple[$oldTuple]);
+                    }
+                    $byTuple[$rowTuple] = (object) ['id' => $existing->id];
                     $updated++;
                 }
 

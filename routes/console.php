@@ -125,13 +125,20 @@ Artisan::command('procurement:demo {--preset= : 行业预设（general/food/hard
     return 0;
 });
 
-Artisan::command('procurement:demo-orders {--fresh : 清空演示订单后重新生成} {--days=40 : 生成最近多少天的历史订单}', function () {
+Artisan::command('procurement:demo-orders {--fresh : 清空演示订单后重新生成} {--days=40 : 生成最近多少天的历史订单} {--force : 在非 SQLite 数据库强制执行}', function () {
     if (!app()->environment('local')) {
         $this->error('演示订单仅可在本机 local 环境生成。');
         return 1;
     }
+    if (config('database.default') !== 'sqlite') {
+        if (!$this->option('force') || !$this->confirm('当前不是 SQLite 数据库，确认要写入演示订单吗？')) {
+            $this->error('演示订单默认仅允许在 SQLite 数据库生成；如确认在当前库执行，请加 --force 并确认。');
+            return 1;
+        }
+    }
     mt_srand(20261129);
     $db = Illuminate\Support\Facades\DB::class;
+    return $db::transaction(function () use ($db) {
 
     if ($this->option('fresh')) {
         $demoUsers = $db::table('users')->where('username', 'like', 'demo-%')->pluck('id');
@@ -359,7 +366,7 @@ Artisan::command('procurement:demo-orders {--fresh : 清空演示订单后重新
         $prices = $db::table('contract_prices')->where('unit_id', $unit->id)->get()->keyBy('product_id');
         for ($offset = -$days; $offset <= 3; $offset++) {
             $day = $today->copy()->addDays($offset);
-            if ($day->dayOfWeekIso === 0 && mt_rand(1, 100) <= 70) {
+            if ($day->dayOfWeekIso === 7 && mt_rand(1, 100) <= 70) {
                 continue;
             }
             if (!in_array($offset, [-1, 0], true) && mt_rand(1, 100) > 72) {
@@ -632,6 +639,7 @@ Artisan::command('procurement:demo-orders {--fresh : 清空演示订单后重新
     $this->info('商品清单已按粮油店品类铺货：大米、面粉、食用油、调味品、蔬菜、蛋类共 ' . count($catalog) . ' 种。');
     if ($createdAccounts) $this->info(implode('、', $createdAccounts).' 的本次演示密码：'.$password);
     return 0;
+    });
 });
 
 
@@ -660,8 +668,13 @@ Artisan::command('procurement:install', function () {
 })->purpose('初始化数据库并临时开启网页安装向导');
 
 Artisan::command('procurement:backup {--keep= : 保留最近多少天的备份（0 为不清理）}', function () {
+    $keepOpt = $this->option('keep');
+    if ($keepOpt !== null && !preg_match('/^\d+$/', (string) $keepOpt)) {
+        $this->error('--keep 必须为非负整数。');
+        return 1;
+    }
     $this->info(\App\Services\Backup::create());
-    $keep = $this->option('keep') !== null ? (int) $this->option('keep') : null;
+    $keep = $keepOpt !== null ? (int) $keepOpt : null;
     $removed = \App\Services\Backup::prune($keep);
     if ($removed > 0) {
         $this->info(sprintf('已清理 %d 份过期备份。', $removed));
@@ -687,16 +700,23 @@ Artisan::command('procurement:update-run', function () {
     Updater::run();
 })->purpose('处理管理员确认的升级任务');
 
-Illuminate\Support\Facades\Schedule::command('procurement:update-run')->everyMinute();
+Illuminate\Support\Facades\Schedule::command('procurement:update-run')->everyMinute()->withoutOverlapping(30);
 
 Artisan::command('procurement:verify-update {mode} {version}', function () {
-    $meta = json_decode(file_get_contents(base_path('bootstrap/release.json')),true,flags:JSON_THROW_ON_ERROR);
-    $expected = json_decode(stream_get_contents(STDIN),true,flags:JSON_THROW_ON_ERROR);
-    if ($meta['database'] !== Illuminate\Support\Facades\DB::connection()->getDatabaseName()
+    $mode = (string) $this->argument('mode');
+    if (!in_array($mode, ['migrate', 'verify'], true)) return 1;
+    $releasePath = base_path('bootstrap/release.json');
+    if (!is_file($releasePath) || !is_readable($releasePath)) return 1;
+    $rawMeta = @file_get_contents($releasePath);
+    if (!is_string($rawMeta)) return 1;
+    $meta = json_decode($rawMeta, true, flags: JSON_THROW_ON_ERROR);
+    $expected = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
+    if (!is_array($meta) || !is_array($expected)) return 1;
+    if (($meta['database'] ?? null) !== Illuminate\Support\Facades\DB::connection()->getDatabaseName()
         || $this->argument('version') !== config('updates.version')) return 1;
-    if ($this->argument('mode') === 'migrate' && $this->call('migrate',['--force'=>true])!==0) return 1;
+    if ($mode === 'migrate' && $this->call('migrate',['--force'=>true])!==0) return 1;
     if (Updater::snapshot(array_keys($expected)) !== $expected || !view()->exists('updates') || !view()->exists('portal')) return 1;
-    if ($this->argument('mode') === 'verify' && realpath(config('updates.root').'/current')!==base_path()) return 1;
+    if ($mode === 'verify' && realpath(config('updates.root').'/current')!==base_path()) return 1;
     $response = app(Illuminate\Contracts\Http\Kernel::class)->handle(
         Illuminate\Http\Request::create(rtrim(config('app.url'),'/').'/login','GET')
     );

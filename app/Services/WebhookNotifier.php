@@ -24,8 +24,12 @@ class WebhookNotifier
         }
         $scheme = strtolower((string) parse_url($trimmed, PHP_URL_SCHEME));
         $host = strtolower((string) parse_url($trimmed, PHP_URL_HOST));
+        $port = parse_url($trimmed, PHP_URL_PORT);
         if (!in_array($scheme, ['http', 'https'], true) || $host === '') {
             return ['Webhook 地址仅支持 http:// 或 https:// 协议。', []];
+        }
+        if ($port !== null && !in_array((int) $port, [80, 443], true)) {
+            return ['Webhook 地址仅支持标准 HTTP/HTTPS 端口（80 / 443）。', []];
         }
         $host = trim($host, '[]');
         if ($host === 'localhost' || str_ends_with($host, '.localhost') || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) {
@@ -61,7 +65,11 @@ class WebhookNotifier
                 }
             }
         }
-        return [null, array_values(array_unique($ips))];
+        $ips = array_values(array_unique($ips));
+        if ($ips === []) {
+            return ['Webhook 目标域名无法解析为公网 IP，已拒绝发送。', []];
+        }
+        return [null, $ips];
     }
 
     public static function isPublicIp(string $ip): bool

@@ -153,12 +153,27 @@ class Workbook
 
     private static function loadXmlEntry(ZipArchive $zip, string $entry): DOMDocument
     {
-        $stat = $zip->statName($entry);
-        if (!$stat || ($stat['size'] ?? 0) > self::MAX_XML_BYTES) {
-            throw ValidationException::withMessages(['file' => '工作簿内容异常或过大。']);
+        $stream = $zip->getStream($entry);
+        if ($stream === false) {
+            throw ValidationException::withMessages(['file' => '工作簿内容异常或无法读取。']);
         }
-        $xml = $zip->getFromName($entry);
-        if ($xml === false || stripos($xml, '<!DOCTYPE') !== false) {
+        $xml = '';
+        $limit = self::MAX_XML_BYTES + 1;
+        try {
+            while (!feof($stream)) {
+                $chunk = fread($stream, min(65536, $limit - strlen($xml)));
+                if ($chunk === false) {
+                    throw ValidationException::withMessages(['file' => '工作簿内容读取失败。']);
+                }
+                $xml .= $chunk;
+                if (strlen($xml) > self::MAX_XML_BYTES) {
+                    throw ValidationException::withMessages(['file' => '工作簿内容异常或过大。']);
+                }
+            }
+        } finally {
+            fclose($stream);
+        }
+        if (stripos($xml, '<!DOCTYPE') !== false) {
             throw ValidationException::withMessages(['file' => '工作簿格式不受支持。']);
         }
         $doc = new DOMDocument();

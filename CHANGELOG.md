@@ -2,11 +2,19 @@
 
 [返回项目介绍](README.md) · [安装与升级](GUIDE.md) · [GitHub 发行版本](https://github.com/typzhiainia/deshuixiaozhu-erp/releases)
 
-当前开发版本为 **V1.4.3**。
+当前开发版本为 **V1.4.4**。
 
 日常修复、功能优化和小幅新增只递增末位版本号，例如 V1.3.1 → V1.3.2 → V1.3.3。重大更新再调整次版本号或主版本号。
 
 ## 版本记录
+
+### V1.4.4 · 全仓库深度审计修复、死锁与越权加固、PWA/Android 与前端体验完善
+
+- [x] **财务、库存与并发死锁修复**：修复客户报损退货 `return_loss` 重复扣减库存及作废时误用 `return_in` 虚增可售库存的问题；统一 `statements -> payment_proofs` 与 `statements -> return_orders` 加锁顺序消除两处 AB-BA 死锁；退货单归属改取原订单 `orders.billing_entity_id`；历史账龄 `PayablesLedger::aging()` / `agingForSubject()` 补齐回款 `created_at` 截止过滤；`BusinessAnalytics` 补齐 `return_loss` 损耗统计、`restock` 退货成本冲回、`sold_qty` 匹配一致性及 `discount_bp > 0` 倒挂过滤；`Accounts::store()` 拦截超额收款、合并主体零散收款及无原因抹零，`voidReceipt()` 审计保留原 `review_note`；`Statements::reopen()` 提交后清理磁盘孤儿水单文件；`Money::parse()` / `Quantity::parse()` 排除 `bool` 并统一金额字段解析；`FinanceController` 保留有历史欠款/流水的停用供应商；`InventoryController` Excel 导出均价改用 `Inventory::unitCostCents()`。
+- [x] **安全、权限、API、升级器与配置加固**：`WebhookNotifier` DNS 解析为空时 fail-closed 并限制显式端口为 `80/443`；`PaymentProofController` 阻断 `unit_finance` 下载 `entity-*` 合并水单、禁止 `entity-*` 错绑子单位、`submit()` 加锁 `statements`；`ContainerController` 补齐司机按归属单位隔离与退还量上限校验；`StaffController::assign()` 拦截已发车/`express`/`pickup` 单、统一锁顺序并清除重置密码后的 `remember_token`；`bootstrap/app.php` 与 `AppServiceProvider` 正式接入 `TRUSTED_PROXIES`（`.env.example` 示例改为 `127.0.0.1,::1`）；加固 `procurement:demo-orders`、`procurement:backup --keep`、`procurement:verify-update` 及 `withoutOverlapping(30)`；`InstallController` 防 `fopen()` 失败 500；`Updater` 补齐 `invoice_orders`/`operation_logs`/`product_favorites` 快照表、`read()` 捕获 `JsonException`、校验 `symlink()`/`rename()`、`appendHistory()` 加锁；`ApiController` 严格校验 `unit_id`、`page` 上限、`distinct` 与 8 位随机单号；`TraceController` 移除未渲染字段并防 `..`；`config/session.php` 读取环境变量。
+- [x] **导入、识单、控制器与数据库迁移**：`Supplier` 修复 `importPrices()` 大小写重名静默覆盖、`batch()` 先校验后存盘、`document()` 防路径穿越、`price()` 加锁；`OrderController::revise()` 补齐 `delivery_batches` 拦截；`ProcurementReportController::summaryData()` 改为按 `product_id` 聚合避免重复计算库存与缺口；`DashboardController` 使用 `Money::whereContains()`；`OrderTextParser` 修复 `"A4纸"`/`"502胶水"` 误拆；`SetupController` 统一大小写并清理税率空格；`Pricing::formatDiscount()` 防负数；`ManagementController` 进价暴涨改用加权平均；`CatalogController` 加强路径与参数校验；`Workbook` 改为受限流式读取防 zip 炸弹；修复 `receipts` 回滚迁移漏检 `unit_id IS NULL`，新增 `2026_12_27_000000_v144_hot_indexes.php` 补齐 12 个热查询索引。
+- [x] **前端 Blade、PJAX、深色模式与打印 CSS**：将 `#drawer-stock` / `#drawer-stocktake` 与 `#drawer-restock-inbound` 移出 `data-pjax-zone` 并改为事件委托；修复 `upstream.blade.php` 编辑校验失败重置为新建、已交付订单误显示批次增删表单、`manage`/`returns`/`containers`/`order-detail` 抽屉重开与 `old()` 回显；补齐 `viewport-fit=cover`、上移 `.mobile-order-bar` 与 `.update-prompt` 避开底部 Tab；补齐暗黑模式覆盖并同步切换 `theme-color`；修复 PJAX 表单 URL 拼接与 checkbox `"0"`；修正 `delivery-print.css` 列对齐、打印页手机端横向滚动、`label-print` 溢出与 `rawurlencode`；静态资源更新为 `app.css?v=38`、`app.js?v=27`。
+- [x] **PWA 与 Android 原生壳加固**：`public/sw.js` 升级至 `deshui-erp-static-v2`，离线未命中返回 `504`，`manifest.webmanifest` 改为 network-first 并移除跨角色 403 快捷方式；`MainActivity.kt` 支持解析 `acceptTypes`（恢复 `.xlsx`/`.csv` 选择）、`clipData` 多选、临时拍照文件清理与状态恢复、`DownloadManager` 下载监听、`shouldOverrideUrlLoading` scheme/host 校验与异常捕获、`SwipeRefreshLayout` 防误刷新；收窄 `file_paths.xml` 至 `camera/`、关闭 `allowBackup`；`build.gradle.kts` 与 `android-apk.yml` 支持 Secrets 正式签名与动态版本号。
 
 ### V1.4.3 · 全面审计修复、数据完整性、安全与前端体验加固
 
@@ -14,6 +22,7 @@
 - [x] **导入、导出与可配置规则**：`Workbook` 新增 `MAX_COLUMNS = 128` 防 OOM、跳过 `<rPh>` 注音文本、科学计数法展开、UTF-16LE/BE CSV 解码及临时文件异常清理；商品批量导入保留缺失列原值（不误清空单价/不误启停用）、跨键重复检测、大小写不敏感匹配与确定性加锁；合同价导入支持大小写不敏感匹配并记录变更样本；`SystemSettings` 新增 `order_cutoff`（每日截单时刻）与 `batch_lookback_days`（临期批次统计回溯天数）并接入后台设置界面；新增 `operation_logs` 组合与时间索引迁移。
 - [x] **安全、API 与升级发布加固**：`WebhookNotifier` 拦截 IPv4 映射 IPv6 / CGNAT / 基准测试网段 / IPv6 ULA 并通过 `CURLOPT_RESOLVE` 绑定解析 IP 防 DNS 重绑定，异常脱敏；开放 API 列表端点全部补齐 `page` / `per_page` 分页及 `meta`；`RequireRole` 与 `public/.htaccess` 增加 `X-Frame-Options`、`Referrer-Policy`、`Permissions-Policy` 安全响应头；`InstallController` 防损坏密钥报错，`install.key` 原子 `0600` 写入；`Release::ROOT_FILES` 纳入 `public/manifest.webmanifest` 与 `public/robots.txt`；`Updater` 校验 file 缓存/会话驱动、扩展跨版本升级快照表范围并修复端口与文件句柄防护；`Backup` 补充 `--default-character-set=utf8mb4`；`release.yml` 增加并发取消防重复打包。
 - [x] **前端交互、PJAX、深色模式与模板修复**：修复配送列表批量操作按钮文案被误覆盖的严重 bug，补充 `formmethod="post"` 防连点与空选清理 `submitting`、toast 提示替代 `alert()`、`openDrawer` 兼容 `RadioNodeList`、趋势图 Tooltip 去 `innerHTML` 防 XSS、盘点无效输入清理旧徽章、PJAX 切换后重新同步打印勾选；将 `order-list` / `accounts` / `finance` / `inventory` / `management` / `invoices` 的页头与相关抽屉纳入 `[data-pjax-zone]`；完善深色模式覆盖、修正各主题链接对比度与未作用域祖母绿样式泄漏、排除移动端卡片表格首列 sticky 并设置移动端输入框 `16px` 防 iOS 放大；清理视图内联浅色样式并删除 5 个未引用旧局部模板；补齐抽屉 `old()` 回显与校验失败自动展开、`dashboard` 空趋势与图标兜底、动态 `theme-color`；静态资源更新为 `app.css?v=36`、`app.js?v=25`。
+- [x] **PWA 离线缓存、手机端导航与 Android APK**：新增 `public/sw.js` Service Worker 离线缓存与 `public/.well-known/assetlinks.json` 配置，完善 `manifest.webmanifest`；新增手机端底部 Tab 导航栏；新增 `android/` 原生壳工程及 GitHub Actions 自动打包工作流。
 
 ### V1.4.2 · 账务口径闭环、安全加固与性能优化
 

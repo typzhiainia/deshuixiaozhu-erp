@@ -15,7 +15,10 @@ class DashboardController
         $days = (int) ($filters['days'] ?? 30);
         $keyword = $filters['q'] ?? '';
         $orders = OrderRecords::filterProgress(DB::table('orders'),$filters['status'] ?? null)
-            ->when($keyword !== '',fn($q)=>$q->where(fn($sub)=>$sub->whereLike('number','%'.$keyword.'%')->orWhereLike('unit_name','%'.$keyword.'%')))
+            ->when($keyword !== '', fn ($q) => $q->where(function ($sub) use ($keyword) {
+                \App\Services\Money::whereContains($sub, 'number', $keyword);
+                \App\Services\Money::whereContains($sub, 'unit_name', $keyword, 'or');
+            }))
             ->latest('id')->limit(8)->get();
         if ($request->headers->get('X-Dashboard-Fragment') === 'recent-orders') {
             return response()->view('portal-pages.recent-orders', compact('orders','days','keyword'))

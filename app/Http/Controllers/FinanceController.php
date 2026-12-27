@@ -2,9 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Money;
 use App\Services\OperationLog;
 use App\Services\PayablesLedger;
-use App\Services\Quantity;
 use App\Services\Workbook;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -49,7 +49,17 @@ class FinanceController
             'expenses' => $expenseSummary['count'],
         ];
 
-        $suppliers = DB::table('upstream_suppliers')->where('active', true)->orderBy('name')->get(['id', 'name']);
+        $activeOrUsedSupplierIds = collect($payables['rows'])
+            ->filter(fn ($r) => $r['active'] || $r['purchased'] > 0 || $r['returned'] > 0 || $r['paid'] > 0 || $r['due'] !== $r['paid'])
+            ->pluck('id')
+            ->all();
+        if ($selectedSupplier) {
+            $activeOrUsedSupplierIds[] = $selectedSupplier;
+        }
+        $activeOrUsedSupplierIds = array_values(array_unique($activeOrUsedSupplierIds));
+        $suppliers = $activeOrUsedSupplierIds
+            ? DB::table('upstream_suppliers')->whereIn('id', $activeOrUsedSupplierIds)->orderByDesc('active')->orderBy('name')->get(['id', 'name', 'active'])
+            : collect();
         $payments = $activeTab === 'payables'
             ? DB::table('supplier_payments as p')
                 ->join('upstream_suppliers as s', 's.id', '=', 'p.supplier_id')
@@ -97,7 +107,7 @@ class FinanceController
             'token' => 'required|uuid',
             'note' => 'nullable|string|max:200',
         ]);
-        $cents = Quantity::parse($data['amount']);
+        $cents = Money::parse($data['amount'], 'amount', '付款金额');
         if ($cents <= 0) {
             throw ValidationException::withMessages(['amount' => '付款金额须大于 0。']);
         }
@@ -163,7 +173,7 @@ class FinanceController
             'token' => 'required|uuid',
             'note' => 'nullable|string|max:200',
         ]);
-        $cents = Quantity::parse($data['amount']);
+        $cents = Money::parse($data['amount'], 'amount', '费用金额');
         if ($cents <= 0) {
             throw ValidationException::withMessages(['amount' => '费用金额须大于 0。']);
         }

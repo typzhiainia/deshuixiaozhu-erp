@@ -6,7 +6,8 @@ $updates = __DIR__.'/../storage/updates';
 if (is_file($updates.'/install.json')) {
     $traffic = @fopen($updates.'/traffic.lock','c');
     $rawInstall = is_readable($updates.'/install.json') ? @file_get_contents($updates.'/install.json') : false;
-    $root = is_string($rawInstall) ? (json_decode($rawInstall,true)['root'] ?? '') : '';
+    $install = is_string($rawInstall) ? json_decode($rawInstall, true) : null;
+    $root = is_array($install) && is_string($install['root'] ?? null) ? $install['root'] : '';
     clearstatcache(true);
     if (!$traffic || !flock($traffic,LOCK_SH|LOCK_NB) || is_file($updates.'/switch.json') || realpath($root.'/current') !== dirname(__DIR__)) {
         http_response_code(503);

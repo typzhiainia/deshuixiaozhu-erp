@@ -314,6 +314,9 @@ class OrderController
             if ($order->dispatched_at) {
                 throw ValidationException::withMessages(['order' => '订单已进入发货/配送环节，请联系供货方处理。']);
             }
+            if (DB::table('delivery_batches')->whereIn('order_line_id', DB::table('order_lines')->where('order_id', $id)->select('id'))->exists()) {
+                throw ValidationException::withMessages(['order' => '订单已登记配送批次，请联系供货方处理。']);
+            }
             Schedule::requireOpen($order->cutoff_at);
             $changes = ['原版本' => $order->version, '新版本' => $order->version + 1];
             $nextMethod = $cancel ? ($order->fulfillment_method ?? 'delivery') : ($data['fulfillment_method'] ?? ($order->fulfillment_method ?? 'delivery'));

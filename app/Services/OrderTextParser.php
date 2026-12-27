@@ -23,8 +23,9 @@ class OrderTextParser
                 continue;
             }
 
-            // Match trailing quantity + optional unit: e.g. "土豆 10袋", "大白菜x5.5", "SKU-01 3"
-            if (!preg_match('/^(.+?)\s*[xX×\*]?\s*(\d{1,6}(?:\.\d{1,2})?)\s*([a-zA-Z\x{4e00}-\x{9fff}]{0,8})$/u', $clean, $m)) {
+            // Match trailing quantity + optional unit: e.g. "土豆 10袋", "大白菜x5.5", "大白菜5箱", "SKU-01 3"
+            // Require whitespace, explicit separator, or CJK-to-digit boundary so "A4纸" / "502胶水" are not split.
+            if (!preg_match('/^(.+?)(?:\s+|\s*[xX×\*]\s*|(?<=[\x{4e00}-\x{9fff}]))(\d{1,6}(?:\.\d{1,2})?)\s*([a-zA-Z\x{4e00}-\x{9fff}]{0,8})$/u', $clean, $m)) {
                 $unmatched[] = ['raw' => $line, 'reason' => '未识别到数量'];
                 continue;
             }

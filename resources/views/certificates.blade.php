@@ -55,7 +55,7 @@
                     </td>
                     <td>
                         @if($c->file_path)
-                            <a href="/admin/certificates/{{ $c->id }}/download" target="_blank">查看附件</a>
+                            <a href="/admin/certificates/{{ $c->id }}/download" target="_blank" rel="noopener">查看附件</a>
                         @else
                             <span class="muted">—</span>
                         @endif

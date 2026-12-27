@@ -59,6 +59,15 @@ document.addEventListener('click', async event => {
 });
 
 /* 深浅色模式切换（本地持久化） */
+const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+const lightThemeColor = themeColorMeta?.content || '';
+function syncThemeColorMeta(isDark) {
+    if (!themeColorMeta) return;
+    themeColorMeta.setAttribute('content', isDark ? '#0f1714' : lightThemeColor);
+}
+if (document.documentElement.dataset.colorScheme === 'dark') {
+    syncThemeColorMeta(true);
+}
 document.addEventListener('click', event => {
     const toggle = event.target.closest('[data-dark-toggle]');
     if (!toggle) return;
@@ -69,6 +78,7 @@ document.addEventListener('click', event => {
     } else {
         delete document.documentElement.dataset.colorScheme;
     }
+    syncThemeColorMeta(next === 'dark');
     try { localStorage.setItem('erp_color_scheme', next); } catch {}
 });
 
@@ -250,6 +260,8 @@ function openDrawer(drawer, trigger) {
             form.reset();
             const idInput = form.querySelector('input[name="id"]');
             if (idInput) idInput.value = '';
+            const editIdInput = form.querySelector('input[name="edit_id"]');
+            if (editIdInput) editIdInput.value = '';
         }
         if (trigger?.dataset.drawerFill) {
             try {
@@ -265,7 +277,7 @@ function openDrawer(drawer, trigger) {
                             list[0].value = val ?? '';
                         }
                     } else if (field.type === 'checkbox') {
-                        field.checked = Boolean(val);
+                        field.checked = val === true || val === 1 || val === '1' || val === 'true';
                     } else if ('value' in field) {
                         field.value = val ?? '';
                         if (field.tagName === 'SELECT') {
@@ -405,9 +417,10 @@ document.addEventListener('submit', event => {
     const zone = form.closest('[data-pjax-zone]');
     if (!zone) return;
     event.preventDefault();
-    const params = new URLSearchParams(new FormData(form));
-    const url = form.action + (params.toString() ? '?' + params.toString() : '');
-    swapPjaxZone(zone.dataset.pjaxZone, url, true);
+    const targetUrl = new URL(form.action, window.location.href);
+    const params = new URLSearchParams(new FormData(form, event.submitter || undefined));
+    targetUrl.search = params.toString();
+    swapPjaxZone(zone.dataset.pjaxZone, targetUrl.href, true);
 });
 window.addEventListener('popstate', event => {
     const zoneName = event.state?.pjaxZone || document.querySelector('[data-pjax-zone]')?.dataset.pjaxZone;
@@ -1037,64 +1050,68 @@ if (adminOrderForm) {
     recalcAdminOrder();
 }
 
-/* 库存批量盘点：实时差额高亮 + Enter 跳下一行 */
-const stocktakeForm = document.querySelector('[data-stocktake-form]');
-if (stocktakeForm) {
-    const inputs = [...stocktakeForm.querySelectorAll('[data-stocktake-input]')];
-    const summaryEl = stocktakeForm.querySelector('[data-stocktake-summary]');
-    function recalcStocktake() {
-        let filled = 0, gain = 0, shortCount = 0;
-        for (const input of inputs) {
-            const badge = input.parentElement.querySelector('[data-stocktake-diff]');
-            const raw = input.value.trim();
-            if (raw === '') {
-                if (badge) { badge.hidden = true; badge.textContent = ''; badge.className = 'stocktake-diff'; }
-                continue;
-            }
-            const counted = Math.round(Number(raw) * 100);
-            const book = Number(input.dataset.book || 0);
-            if (!Number.isFinite(counted) || counted < 0) {
-                if (badge) { badge.hidden = true; badge.textContent = ''; badge.className = 'stocktake-diff'; }
-                continue;
-            }
-            filled++;
-            const diff = counted - book;
-            if (!badge) continue;
-            badge.hidden = false;
-            if (diff > 0) {
-                gain++;
-                badge.className = 'stocktake-diff is-gain';
-                badge.textContent = '盘盈 +' + (diff / 100).toFixed(2).replace(/\.?0+$/, '');
-            } else if (diff < 0) {
-                shortCount++;
-                badge.className = 'stocktake-diff is-short';
-                badge.textContent = '盘亏 ' + (diff / 100).toFixed(2).replace(/\.?0+$/, '');
-            } else {
-                badge.className = 'stocktake-diff is-even';
-                badge.textContent = '账实一致';
-            }
+/* 库存批量盘点：实时差额高亮 + Enter 跳下一行（事件委托，兼容 PJAX 局部刷新） */
+function recalcStocktake(form) {
+    if (!form) return;
+    const inputs = [...form.querySelectorAll('[data-stocktake-input]')];
+    const summaryEl = form.querySelector('[data-stocktake-summary]');
+    let filled = 0, gain = 0, shortCount = 0;
+    for (const input of inputs) {
+        const badge = input.parentElement?.querySelector('[data-stocktake-diff]');
+        const raw = input.value.trim();
+        if (raw === '') {
+            if (badge) { badge.hidden = true; badge.textContent = ''; badge.className = 'stocktake-diff'; }
+            continue;
         }
-        if (summaryEl) {
-            summaryEl.textContent = filled > 0
-                ? `已填 ${filled} 项：盘盈 ${gain} · 盘亏 ${shortCount}`
-                : '留空表示不调整';
+        const counted = Math.round(Number(raw) * 100);
+        const book = Number(input.dataset.book || 0);
+        if (!Number.isFinite(counted) || counted < 0) {
+            if (badge) { badge.hidden = true; badge.textContent = ''; badge.className = 'stocktake-diff'; }
+            continue;
+        }
+        filled++;
+        const diff = counted - book;
+        if (!badge) continue;
+        badge.hidden = false;
+        if (diff > 0) {
+            gain++;
+            badge.className = 'stocktake-diff is-gain';
+            badge.textContent = '盘盈 +' + (diff / 100).toFixed(2).replace(/\.?0+$/, '');
+        } else if (diff < 0) {
+            shortCount++;
+            badge.className = 'stocktake-diff is-short';
+            badge.textContent = '盘亏 ' + (diff / 100).toFixed(2).replace(/\.?0+$/, '');
+        } else {
+            badge.className = 'stocktake-diff is-even';
+            badge.textContent = '账实一致';
         }
     }
-    inputs.forEach((input, idx) => {
-        input.addEventListener('input', recalcStocktake);
-        input.addEventListener('keydown', e => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                const next = inputs[idx + 1];
-                if (next) {
-                    next.focus();
-                    next.select();
-                }
-            }
-        });
-    });
-    recalcStocktake();
+    if (summaryEl) {
+        summaryEl.textContent = filled > 0
+            ? `已填 ${filled} 项：盘盈 ${gain} · 盘亏 ${shortCount}`
+            : '留空表示不调整';
+    }
 }
+document.addEventListener('input', event => {
+    const input = event.target.closest?.('[data-stocktake-input]');
+    if (!input) return;
+    recalcStocktake(input.closest('[data-stocktake-form]'));
+});
+document.addEventListener('keydown', event => {
+    if (event.key !== 'Enter') return;
+    const input = event.target.closest?.('[data-stocktake-input]');
+    if (!input) return;
+    const form = input.closest('[data-stocktake-form]');
+    if (!form) return;
+    event.preventDefault();
+    const inputs = [...form.querySelectorAll('[data-stocktake-input]')];
+    const next = inputs[inputs.indexOf(input) + 1];
+    if (next) {
+        next.focus();
+        next.select();
+    }
+});
+document.querySelectorAll('[data-stocktake-form]').forEach(recalcStocktake);
 
 const adminModule = document.querySelector('.admin-module');
 if (adminModule && !adminModule.querySelector('.supplier-tabs, .settings-shortcuts, [data-pjax-zone]')) {

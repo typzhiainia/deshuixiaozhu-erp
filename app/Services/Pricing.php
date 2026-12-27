@@ -47,7 +47,7 @@ class Pricing
 
     public static function formatDiscount(int $discountBp): string
     {
-        if ($discountBp === 10000) {
+        if ($discountBp <= 0 || $discountBp === 10000) {
             return '标准价 (100%)';
         }
         $pct = rtrim(rtrim(sprintf('%d.%02d', intdiv($discountBp, 100), $discountBp % 100), '0'), '.');

@@ -22,7 +22,15 @@ class Updater
     public static function read(string $name): array
     {
         $path = self::path($name.'.json');
-        return is_file($path) ? File::json($path,JSON_THROW_ON_ERROR) : [];
+        if (!is_file($path)) {
+            return [];
+        }
+        try {
+            $data = File::json($path, JSON_THROW_ON_ERROR);
+            return is_array($data) ? $data : [];
+        } catch (\JsonException) {
+            return [];
+        }
     }
 
     public static function write(string $name, array $data): void
@@ -90,14 +98,28 @@ class Updater
         });
     }
 
+    public static function appendHistory(array $entry): void
+    {
+        self::locked(function () use ($entry) {
+            self::write('history', array_slice([$entry, ...self::read('history')], 0, 100));
+        });
+    }
+
     private static function locked(callable $fn): void
     {
-        $lock = fopen(self::path('worker.lock'),'c');
+        $lock = @fopen(self::path('worker.lock'), 'c');
+        if ($lock === false) {
+            throw new RuntimeException('无法打开升级锁文件。');
+        }
         try {
-            if (!flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('另一个升级任务正在运行。');
+            if (!flock($lock, LOCK_EX | LOCK_NB)) {
+                throw new RuntimeException('另一个升级任务正在运行。');
+            }
             $fn();
         } finally {
-            fclose($lock);
+            if (is_resource($lock)) {
+                fclose($lock);
+            }
         }
     }
 
@@ -105,10 +127,11 @@ class Updater
     {
         $tables = [
             'users','units','products','orders','order_lines','stock_movements','statements',
-            'invoices','receipts','expenses','supplier_payments',
+            'invoices','invoice_orders','receipts','expenses','supplier_payments',
             'billing_entities','upstream_suppliers','delivery_sites','contract_prices',
             'delivery_batches','purchase_plans','settings','container_movements',
             'return_orders','supplier_certificates','payment_proofs','api_tokens',
+            'operation_logs','product_favorites',
         ];
         $sums = [
             'receipts' => 'amount_cents',
@@ -172,7 +195,13 @@ class Updater
     {
         $root = config('updates.root');
         $link = "$root/.next-".bin2hex(random_bytes(6));
-        if (!symlink($target,$link) || !rename($link,"$root/current")) throw new RuntimeException('无法原子切换版本。');
+        if (!symlink($target, $link)) {
+            throw new RuntimeException('无法创建临时版本链接。');
+        }
+        if (!rename($link, "$root/current")) {
+            @unlink($link);
+            throw new RuntimeException('无法原子切换版本。');
+        }
         clearstatcache(true);
     }
 
@@ -226,7 +255,10 @@ class Updater
                 Release::fetch($job['tag'],$dir,$job['asset'] ?? 'erp.zip',$channel);
                 Release::unpack($dir,$target,$version,$job['digest'] ?? '',$createdTarget);
                 File::ensureDirectoryExists("$target/bootstrap/cache");
-                symlink(realpath(base_path('.env')),"$target/.env");
+                $envPath = realpath(base_path('.env'));
+                if ($envPath === false || !symlink($envPath, "$target/.env")) {
+                    throw new RuntimeException('无法链接 .env 配置文件。');
+                }
                 $step('暂停访问并备份');
                 $gate = fopen(self::path('traffic.lock'),'c');
                 if (!flock($gate,LOCK_EX)) throw new RuntimeException('无法暂停访问。');
@@ -255,8 +287,16 @@ class Updater
                 };
                 (new Process([PHP_BINARY,'-l',"$target/public/index.php"]))->mustRun();
                 $run('migrate');
-                rename("$target/storage","$target/.staging-storage");
-                symlink(realpath(storage_path()),"$target/storage");
+                $storagePath = realpath(storage_path());
+                if ($storagePath === false) {
+                    throw new RuntimeException('无法解析 storage 目录路径。');
+                }
+                if (!rename("$target/storage", "$target/.staging-storage")) {
+                    throw new RuntimeException('无法暂存新版本 storage 目录。');
+                }
+                if (!symlink($storagePath, "$target/storage")) {
+                    throw new RuntimeException('无法链接共享 storage 目录。');
+                }
                 $step('切换版本并复核');
                 $newHash = Release::fingerprint($target);
                 self::write('switch',['previous'=>base_path(),'baseline'=>$old,'job'=>$job['id']]);

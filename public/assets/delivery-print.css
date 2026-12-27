@@ -14,6 +14,6 @@ body.admin-page > :not(main), .admin-module > :not(.delivery-slip) { display: no
 .delivery-slip tbody { display: table-row-group; }
 .delivery-slip tr { display: table-row; break-inside: avoid; }
 .delivery-slip th, .delivery-slip td { display: table-cell; border: 0.6pt solid #555; padding: 2mm; text-align: center; color: #111; background: white; white-space: normal; overflow-wrap: anywhere; }
-.delivery-slip td:nth-child(2) { text-align: left; }
+.delivery-slip td:nth-child(3) { text-align: left; }
 .delivery-slip .slip-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .delivery-slip footer { padding-top: 10mm; break-inside: avoid; }

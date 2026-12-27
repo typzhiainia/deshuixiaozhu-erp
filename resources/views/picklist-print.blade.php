@@ -7,7 +7,7 @@ $grouped = $summary->groupBy('category');
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>仓库汇总分拣配货单 · {{ $day }} · {{ $brandName }}</title>
 <link rel="stylesheet" href="/assets/delivery-print.css?v=2" media="print">
-<script src="/assets/app.js?v=26" defer></script>
+<script src="/assets/app.js?v=27" defer></script>
 <style>
 body{font:15px/1.55 system-ui,-apple-system,sans-serif;margin:24px auto;max-width:1020px;padding:0 16px;color:#16241c}
 .print-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;background:#f3f8f5;border:1px solid #cce0d3;border-radius:10px;margin-bottom:20px}
@@ -27,6 +27,7 @@ td.check,th.check{text-align:center;width:48px}
 .alloc-list{font-size:13px;color:#27382e;line-height:1.5}
 .alloc-chip{display:inline-block;margin:1px 10px 1px 0}
 .picklist-foot{display:flex;justify-content:space-between;margin-top:24px;font-size:14px;padding-top:10px}
+@media screen{.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}}
 @media print{
     body{margin:0;padding:0;max-width:none}
     .print-toolbar{display:none}
@@ -56,7 +57,7 @@ td.check,th.check{text-align:center;width:48px}
     @forelse($grouped as $category => $items)
         <section class="cat-block">
             <h2>{{ $category }}（{{ $items->count() }} 种）</h2>
-            <table>
+            <div class="table-wrap"><table>
                 <thead>
                     <tr>
                         <th style="width:38px">序号</th>
@@ -83,7 +84,7 @@ td.check,th.check{text-align:center;width:48px}
                     </tr>
                 @endforeach
                 </tbody>
-            </table>
+            </table></div>
         </section>
     @empty
         <p style="text-align:center;padding:36px 0;color:#52675b">{{ $day }} 暂无待分拣的有效订单。</p>

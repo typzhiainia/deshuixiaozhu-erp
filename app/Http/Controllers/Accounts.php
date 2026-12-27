@@ -2,9 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Billing;
+use App\Services\Money;
 use App\Services\MonthlyLedger;
 use App\Services\OperationLog;
-use App\Services\Quantity;
 use Illuminate\Http\Request;
 
 use Illuminate\Support\Facades\DB;
@@ -52,10 +53,13 @@ class Accounts
             'token' => 'required|uuid',
             'note' => 'nullable|string|max:200',
         ]);
-        $cents = Quantity::parse($data['amount']);
-        $writeOffCents = isset($data['write_off']) && $data['write_off'] !== '' ? Quantity::parse($data['write_off']) : 0;
+        $cents = Money::parse($data['amount'], 'amount', '收款金额');
+        $writeOffCents = isset($data['write_off']) && $data['write_off'] !== '' ? Money::parse($data['write_off'], 'write_off', '抹零金额', 5) : 0;
         if ($cents === 0 && $writeOffCents === 0) {
             throw ValidationException::withMessages(['amount' => '收款金额与抹零金额不能同时为 0。']);
+        }
+        if ($writeOffCents > 0 && trim((string) ($data['note'] ?? '')) === '') {
+            throw ValidationException::withMessages(['note' => '填写抹零金额时，请填写备注说明抹零原因。']);
         }
 
         try {
@@ -65,9 +69,41 @@ class Accounts
                     $statement = DB::table('statements')->lockForUpdate()->find($data['statement_id']);
                     abort_unless($statement && $statement->period === $data['period'], 404);
                 } else {
-                    DB::table('units')->lockForUpdate()->find($data['unit_id']);
+                    $unit = DB::table('units')->lockForUpdate()->find($data['unit_id']);
+                    abort_unless($unit, 404);
+                    if ($unit->billing_entity_id) {
+                        throw ValidationException::withMessages([
+                            'unit_id' => '该单位归属合并结算主体，请前往对应结算主体的对账单登记收款。',
+                        ]);
+                    }
+                    if (DB::table('statements')->where(['subject' => 'unit-'.$unit->id, 'period' => $data['period']])->lockForUpdate()->exists()) {
+                        throw ValidationException::withMessages([
+                            'period' => '该单位在 '.$data['period'].' 账期已确认对账，请前往对账单页面登记收款。',
+                        ]);
+                    }
                 }
                 if (DB::table('receipts')->where('token', $data['token'])->lockForUpdate()->exists()) return;
+                if ($statement) {
+                    $paid = (int) DB::table('receipts')
+                        ->where('period', $statement->period)
+                        ->whereNull('voided_at')
+                        ->where(function ($query) use ($statement) {
+                            $query->where('statement_id', $statement->id);
+                            if (str_starts_with($statement->subject, 'unit-')) {
+                                $query->orWhere(fn ($q) => $q->whereNull('statement_id')
+                                    ->where('unit_id', (int) substr($statement->subject, 5)));
+                            }
+                        })
+                        ->lockForUpdate()
+                        ->selectRaw('COALESCE(SUM(amount_cents + write_off_cents), 0) as total')
+                        ->value('total');
+                    $remaining = max(0, (int) $statement->amount_cents - $paid);
+                    if ($cents + $writeOffCents > $remaining) {
+                        throw ValidationException::withMessages([
+                            'amount' => '本次收款与抹零合计超过对账单剩余应收（'.Billing::show($remaining).'）。',
+                        ]);
+                    }
+                }
                 $id = DB::table('receipts')->insertGetId([
                 'unit_id' => $data['unit_id'] ?? null,
                 'statement_id' => $statement?->id,
@@ -100,18 +136,31 @@ class Accounts
             abort_unless($receipt, 404);
             if ($receipt->voided_at) return;
             DB::table('receipts')->whereId($id)->update(['voided_at' => now()]);
+            $previousProofs = [];
             if (\Illuminate\Support\Facades\Schema::hasTable('payment_proofs')) {
-                DB::table('payment_proofs')->where('receipt_id', $id)->where('status', 'approved')->update([
-                    'status' => 'voided',
-                    'review_note' => '对应收款已作废：'.$data['reason'],
-                    'updated_at' => now(),
-                ]);
+                $proofs = DB::table('payment_proofs')
+                    ->where('receipt_id', $id)
+                    ->where('status', 'approved')
+                    ->lockForUpdate()
+                    ->get(['id', 'review_note']);
+                $previousProofs = $proofs->map(fn ($p) => ['id' => $p->id, '原审核备注' => $p->review_note])->values()->all();
+                if ($proofs->isNotEmpty()) {
+                    DB::table('payment_proofs')->where('receipt_id', $id)->where('status', 'approved')->update([
+                        'status' => 'voided',
+                        'review_note' => '对应收款已作废：'.$data['reason'],
+                        'updated_at' => now(),
+                    ]);
+                }
             }
-            OperationLog::record($request->user()->id, '作废线下收款', '收款 #'.$id, [
+            $changes = [
                 '原金额（分）' => $receipt->amount_cents,
                 '原抹零（分）' => (int) ($receipt->write_off_cents ?? 0),
                 '原因' => $data['reason'],
-            ]);
+            ];
+            if ($previousProofs) {
+                $changes['关联水单原备注'] = $previousProofs;
+            }
+            OperationLog::record($request->user()->id, '作废线下收款', '收款 #'.$id, $changes);
         }, 3);
         return back()->with('message', '收款已作废，可重新登记正确金额。');
     }

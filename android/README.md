@@ -10,8 +10,9 @@
 
 ### 方式一：GitHub Actions 自动打包（推荐）
 已配置 `.github/workflows/android-apk.yml`。推送到 GitHub 后：
-1. 进入仓库 **Actions → Build Android APK → Run workflow**，等待约 2–3 分钟即可下载 `deshui-erp-debug.apk`；
-2. 推送 `v*` 标签时也会自动构建并挂载到对应 Release 的 Assets。
+1. 进入仓库 **Actions → Build Android APK → Run workflow**，等待约 2–3 分钟即可下载 artifact `deshui-erp-apk`（内含 `deshui-erp.apk`）；
+2. 如需正式签名包，可在仓库 Secrets 中配置 `ANDROID_KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`；未配置时将自动回退构建 Debug 签名包并输出 warning 提示；
+3. 推送 `v*` 标签时也会自动构建（并按标签名写入版本号）挂载到对应 Release 的 Assets（`deshui-erp.apk`）。
 
 ### 方式二：本地 Android Studio 打开构建
 1. 使用 Android Studio 打开本仓库下的 `android/` 目录；

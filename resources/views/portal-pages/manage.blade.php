@@ -379,9 +379,9 @@ $defaultTax = Quantity::show($settings['default_tax_rate_bp'] ?? 0);
 </section>
 
 @php
-    $unitFailed = $errors->hasAny(['contact','phone','discount','credit_limit','credit_days','route_name','address']);
-    $staffFailed = $errors->hasAny(['role','unit_id']);
-    $productFailed = $errors->hasAny(['sku','barcode','category','spec','measure','price','tax_rate','safety_stock','default_supplier_id','trace_required','expiry_required','image']);
+    $unitFailed = $errors->hasAny(['id','name','username','account_password','active','contact','phone','discount','credit_limit','credit_days','route_name','address']);
+    $staffFailed = $errors->hasAny(['id','name','username','account_password','active','role','unit_id']);
+    $productFailed = $errors->hasAny(['id','name','active','sku','barcode','category','spec','measure','price','tax_rate','safety_stock','default_supplier_id','trace_required','expiry_required','image']);
 @endphp
 <!-- 客户单位抽屉 -->
 <div class="ui-drawer" id="drawer-unit" @if($unitFailed) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-unit-title">

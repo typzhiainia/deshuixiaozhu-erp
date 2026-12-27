@@ -47,18 +47,18 @@
             <tbody>
             @forelse($invoices as $i)
                 <tr>
-                    <td><strong>{{ $i->number }}</strong></td>
-                    <td>{{ $i->unit_name }}</td>
-                    <td>{{ $i->period }}</td>
-                    <td><strong>{{ $i->amount_cents === null ? '历史未登记' : \App\Services\Billing::show($i->amount_cents) }}</strong></td>
-                    <td>@if($i->source==='statement')
+                    <td data-label="发票号码"><strong>{{ $i->number }}</strong></td>
+                    <td data-label="结算单位 / 主体">{{ $i->unit_name }}</td>
+                    <td data-label="账期">{{ $i->period }}</td>
+                    <td data-label="票面金额"><strong>{{ $i->amount_cents === null ? '历史未登记' : \App\Services\Billing::show($i->amount_cents) }}</strong></td>
+                    <td data-label="关联业务">@if($i->source==='statement')
                         @if($canSeePrices || auth()->user()?->role === 'unit_finance')<a href="/admin/statements/{{ $i->subject }}?period={{ $i->period }}">查看对账单</a>@else 月度统一发票 @endif
                     @else
                         @forelse($invoiceOrders[$i->id]??[] as $linked)
                             @if($canSeePrices)<a href="/orders/{{ $linked->order_id }}">{{ $linked->number }}</a>@else {{ $linked->number }} @endif<br>
                         @empty <span class="muted">历史归档</span> @endforelse
                     @endif</td>
-                    <td><a class="row-action-btn" href="/invoices/{{ $i->source==='statement'?'statements/':'' }}{{ $i->id }}/download">下载 PDF</a></td>
+                    <td data-label="附件"><a class="row-action-btn" href="/invoices/{{ $i->source==='statement'?'statements/':'' }}{{ $i->id }}/download">下载 PDF</a></td>
                 </tr>
             @empty
                 <tr><td colspan="6">当前条件下暂无已归档发票。</td></tr>

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Inventory;
+use App\Services\Money;
 use App\Services\OperationLog;
 use App\Services\Quantity;
 use Illuminate\Http\Request;
@@ -79,7 +80,7 @@ class ReturnOrderController
             'reason' => 'required|string|max:200',
         ]);
 
-        $amountCents = Quantity::parse($data['amount']);
+        $amountCents = Money::parse($data['amount'], 'amount', '扣减金额');
         $qty = isset($data['quantity']) && $data['quantity'] !== '' ? Quantity::parse((string) $data['quantity']) : 0;
 
         if ($data['disposition'] === 'restock' && (empty($data['product_id']) || $qty <= 0)) {
@@ -93,10 +94,21 @@ class ReturnOrderController
                 if (DB::table('return_orders')->where('token', $data['token'])->lockForUpdate()->exists()) {
                     return;
                 }
-                if ($unit->billing_entity_id) {
-                    DB::table('billing_entities')->lockForUpdate()->find($unit->billing_entity_id);
+
+                // Determine billing_entity_id before locking statements so lock order stays:
+                // units -> billing_entities -> statements -> orders -> return_orders
+                $hintOrder = !empty($data['order_id'])
+                    ? DB::table('orders')->where('id', $data['order_id'])->first(['unit_id', 'billing_entity_id'])
+                    : null;
+                if (!empty($data['order_id']) && (!$hintOrder || (int) $hintOrder->unit_id !== (int) $data['unit_id'])) {
+                    throw ValidationException::withMessages(['order_id' => '关联订单不属于所选客户单位。']);
                 }
-                $subject = $unit->billing_entity_id ? 'entity-'.$unit->billing_entity_id : 'unit-'.$unit->id;
+                $billingEntityId = !empty($data['order_id']) ? $hintOrder->billing_entity_id : $unit->billing_entity_id;
+
+                if ($billingEntityId) {
+                    DB::table('billing_entities')->lockForUpdate()->find($billingEntityId);
+                }
+                $subject = $billingEntityId ? 'entity-'.$billingEntityId : 'unit-'.$unit->id;
                 $period = substr($data['occurred_on'], 0, 7);
                 if (DB::table('statements')->where(['subject' => $subject, 'period' => $period])->lockForUpdate()->exists()) {
                     throw ValidationException::withMessages(['occurred_on' => '该退货日期所在账期已确认对账，如需补记退货请先重新打开账期或记入当前未结账期。']);
@@ -107,6 +119,10 @@ class ReturnOrderController
                     if (!$order || (int) $order->unit_id !== (int) $data['unit_id']) {
                         throw ValidationException::withMessages(['order_id' => '关联订单不属于所选客户单位。']);
                     }
+                    if ((int) ($order->billing_entity_id ?? 0) !== (int) ($billingEntityId ?? 0)) {
+                        throw ValidationException::withMessages(['order_id' => '关联订单结算主体刚发生变更，请重试。']);
+                    }
+                    $billingEntityId = $order->billing_entity_id;
                     $delivered = 0;
                     foreach (DB::table('order_lines')->where('order_id', $order->id)->whereNotNull('price_cents')->get(['price_cents', 'actual']) as $l) {
                         $delivered += \App\Services\Billing::line((int) $l->price_cents, (int) ($l->actual ?? 0)) ?? 0;
@@ -134,7 +150,7 @@ class ReturnOrderController
                 $id = DB::table('return_orders')->insertGetId([
                     'number' => $number,
                     'unit_id' => $unit->id,
-                    'billing_entity_id' => $unit->billing_entity_id,
+                    'billing_entity_id' => $billingEntityId,
                     'order_id' => $data['order_id'] ?? null,
                     'product_id' => $product?->id,
                     'product_name' => $productName,
@@ -161,19 +177,9 @@ class ReturnOrderController
                         'unit_cost' => number_format($unitCost / 100, 2, '.', ''),
                         'note' => '客户退货回库 '.$number,
                     ], $request->user()->id);
-                } elseif ($product && $qty > 0 && $data['disposition'] === 'loss') {
-                    $hasLedger = DB::table('stock_movements')->where('product_id', $product->id)->lockForUpdate()->exists();
-                    if ($hasLedger) {
-                        $moveToken = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(md5($data['token'].':loss'), 4));
-                        Inventory::record([
-                            'token' => $moveToken,
-                            'kind' => 'return_loss',
-                            'product_id' => $product->id,
-                            'quantity' => number_format($qty / 100, 2, '.', ''),
-                            'note' => '客户退货报损 '.$number,
-                        ], $request->user()->id);
-                    }
                 }
+                // Note: disposition === 'loss' goods already left warehouse inventory during delivery ('sale');
+                // do not deduct salable stock again or double-count cost as shrinkage.
 
                 OperationLog::record($request->user()->id, '登记售后退货单', $number, [
                     '客户' => $unit->name,
@@ -196,53 +202,42 @@ class ReturnOrderController
     {
         $data = $request->validate(['reason' => 'required|string|max:200']);
         DB::transaction(function () use ($request, $id, $data) {
+            // Read immutable routing fields unlocked first, then lock statements before return_orders
+            // to match store()'s lock ordering and avoid AB-BA deadlocks.
+            $hint = DB::table('return_orders')->where('id', $id)->first(['unit_id', 'billing_entity_id', 'occurred_on']);
+            abort_unless($hint, 404);
+            $subject = $hint->billing_entity_id ? 'entity-'.$hint->billing_entity_id : 'unit-'.$hint->unit_id;
+            $period = substr((string) $hint->occurred_on, 0, 7);
+            if (DB::table('statements')->where(['subject' => $subject, 'period' => $period])->lockForUpdate()->exists()) {
+                throw ValidationException::withMessages(['reason' => '该退货单所在账期已确认对账，无法直接作废。']);
+            }
             $row = DB::table('return_orders')->lockForUpdate()->find($id);
             abort_unless($row, 404);
             if ($row->voided_at) {
                 return;
-            }
-            $subject = $row->billing_entity_id ? 'entity-'.$row->billing_entity_id : 'unit-'.$row->unit_id;
-            $period = substr((string) $row->occurred_on, 0, 7);
-            if (DB::table('statements')->where(['subject' => $subject, 'period' => $period])->lockForUpdate()->exists()) {
-                throw ValidationException::withMessages(['reason' => '该退货单所在账期已确认对账，无法直接作废。']);
             }
             DB::table('return_orders')->whereId($id)->update([
                 'voided_at' => now(),
                 'void_reason' => trim($data['reason']),
                 'updated_at' => now(),
             ]);
-            if ($row->product_id && $row->quantity > 0 && in_array($row->disposition, ['restock', 'loss'], true)) {
-                $origToken = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(md5($row->token.':'.$row->disposition), 4));
+            if ($row->product_id && $row->quantity > 0 && $row->disposition === 'restock') {
+                $origToken = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(md5($row->token.':restock'), 4));
                 $origMove = DB::table('stock_movements')->where('token', $origToken)->first();
                 if ($origMove) {
                     $revToken = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(md5($row->token.':void'), 4));
                     if (!DB::table('stock_movements')->where('token', $revToken)->exists()) {
-                        if ($row->disposition === 'restock') {
-                            Inventory::record([
-                                'token' => $revToken,
-                                'kind' => 'return_out',
-                                'product_id' => (int) $row->product_id,
-                                'quantity' => number_format($row->quantity / 100, 2, '.', ''),
-                                'note' => '作废退货回库冲回 '.$row->number,
-                            ], $request->user()->id);
-                        } else {
-                            $product = DB::table('products')->lockForUpdate()->find((int) $row->product_id);
-                            $lastMove = DB::table('stock_movements')->where('product_id', $row->product_id)->latest('id')->lockForUpdate()->first();
-                            $unitCost = $origMove->unit_cost_cents !== null
-                                ? (int) $origMove->unit_cost_cents
-                                : ($product && $lastMove ? $this->weightedAvgCost($product, $lastMove) : 0);
-                            Inventory::record([
-                                'token' => $revToken,
-                                'kind' => 'return_in',
-                                'product_id' => (int) $row->product_id,
-                                'quantity' => number_format($row->quantity / 100, 2, '.', ''),
-                                'unit_cost' => number_format($unitCost / 100, 2, '.', ''),
-                                'note' => '作废退货报损冲回 '.$row->number,
-                            ], $request->user()->id);
-                        }
+                        Inventory::record([
+                            'token' => $revToken,
+                            'kind' => 'return_out',
+                            'product_id' => (int) $row->product_id,
+                            'quantity' => number_format($row->quantity / 100, 2, '.', ''),
+                            'note' => '作废退货回库冲回 '.$row->number,
+                        ], $request->user()->id);
                     }
                 }
             }
+            // Note: voiding a 'loss' return must NOT fabricate salable stock via 'return_in'.
             OperationLog::record($request->user()->id, '作废售后退货单', $row->number, [
                 '原金额（分）' => $row->amount_cents,
                 '原因' => trim($data['reason']),

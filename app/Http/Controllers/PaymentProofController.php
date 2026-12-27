@@ -2,8 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Money;
 use App\Services\OperationLog;
-use App\Services\Quantity;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -28,12 +28,13 @@ class PaymentProofController
             abort_unless($statement->subject === 'unit-'.$user->unit_id, 403);
         }
 
-        $unitId = str_starts_with($statement->subject, 'unit-')
-            ? (int) substr($statement->subject, 5)
-            : (int) (DB::table('units')->where('billing_entity_id', (int) substr($statement->subject, 7))->value('id') ?? 0);
+        if (!str_starts_with($statement->subject, 'unit-')) {
+            throw ValidationException::withMessages(['proof' => '合并结算主体对账单暂不支持上传单店转账凭证，请联系供货方财务直接登记收款。']);
+        }
+        $unitId = (int) substr($statement->subject, 5);
         abort_unless($unitId > 0, 422);
 
-        $cents = Quantity::parse($data['amount']);
+        $cents = Money::parse($data['amount']);
         $disk = Storage::disk('local');
         $path = $request->file('proof')->storeAs('payment-proofs', Str::uuid().'.'.$request->file('proof')->extension(), 'local');
         if (!$path) {
@@ -41,9 +42,18 @@ class PaymentProofController
         }
 
         try {
-            DB::transaction(function () use ($user, $statement, $unitId, $cents, $path, $data) {
+            DB::transaction(function () use ($user, $statementId, $unitId, $cents, $path, $data) {
+                $lockedStatement = DB::table('statements')->lockForUpdate()->find($statementId);
+                abort_unless($lockedStatement, 404);
+                if ($user->role === 'unit_finance') {
+                    abort_unless($lockedStatement->subject === 'unit-'.$user->unit_id, 403);
+                }
+                if (!str_starts_with($lockedStatement->subject, 'unit-')) {
+                    throw ValidationException::withMessages(['proof' => '合并结算主体对账单暂不支持上传单店转账凭证，请联系供货方财务直接登记收款。']);
+                }
+
                 $id = DB::table('payment_proofs')->insertGetId([
-                    'statement_id' => $statement->id,
+                    'statement_id' => $lockedStatement->id,
                     'unit_id' => $unitId,
                     'amount_cents' => $cents,
                     'file_path' => $path,
@@ -54,7 +64,7 @@ class PaymentProofController
                     'updated_at' => now(),
                 ]);
 
-                OperationLog::record($user->id, '上传转账凭证', '对账单 #'.$statement->id, [
+                OperationLog::record($user->id, '上传转账凭证', '对账单 #'.$lockedStatement->id, [
                     '凭证ID' => $id,
                     '金额（分）' => $cents,
                 ]);
@@ -69,11 +79,15 @@ class PaymentProofController
 
     public function download(Request $request, int $id)
     {
-        $proof = DB::table('payment_proofs')->find($id);
-        abort_unless($proof && str_starts_with($proof->file_path, 'payment-proofs/'), 404);
+        $proof = DB::table('payment_proofs as p')
+            ->join('statements as s', 's.id', '=', 'p.statement_id')
+            ->where('p.id', $id)
+            ->select('p.*', 's.subject as statement_subject')
+            ->first();
+        abort_unless($proof && str_starts_with($proof->file_path, 'payment-proofs/') && !str_contains($proof->file_path, '..'), 404);
         $user = $request->user();
         if ($user->role === 'unit_finance') {
-            abort_unless((int) $proof->unit_id === (int) $user->unit_id, 403);
+            abort_unless($proof->statement_subject === 'unit-'.$user->unit_id, 403);
         }
         $disk = Storage::disk('local');
         abort_unless($disk->exists($proof->file_path), 404);
@@ -85,13 +99,15 @@ class PaymentProofController
         $token = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(md5('proof:'.$id), 4));
         try {
             DB::transaction(function () use ($request, $id, $token) {
+                $statementId = DB::table('payment_proofs')->whereId($id)->value('statement_id');
+                abort_unless($statementId, 404);
+                $statement = DB::table('statements')->lockForUpdate()->find($statementId);
+                abort_unless($statement, 404);
                 $proof = DB::table('payment_proofs')->lockForUpdate()->find($id);
-                abort_unless($proof, 404);
+                abort_unless($proof && (int) $proof->statement_id === (int) $statement->id, 404);
                 if ($proof->status !== 'pending') {
                     throw ValidationException::withMessages(['proof' => '该转账凭证已处理，请刷新页面。']);
                 }
-                $statement = DB::table('statements')->lockForUpdate()->find($proof->statement_id);
-                abort_unless($statement, 404);
 
                 $alreadyPaid = (int) DB::table('receipts')
                     ->where('period', $statement->period)

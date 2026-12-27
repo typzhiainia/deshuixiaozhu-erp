@@ -18,7 +18,7 @@ return new class extends Migration {
 
     public function down(): void
     {
-        if (\Illuminate\Support\Facades\DB::table('receipts')->whereNotNull('statement_id')->exists()
+        if (\Illuminate\Support\Facades\DB::table('receipts')->whereNotNull('statement_id')->orWhereNull('unit_id')->exists()
             || \Illuminate\Support\Facades\DB::table('statements')->whereNotNull('invoice_amount_cents')->exists()) {
             throw new RuntimeException('已有账单核销数据，请先备份并迁移记录再回退。');
         }

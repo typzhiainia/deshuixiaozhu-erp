@@ -154,6 +154,7 @@ $trackedProducts = $products->filter(fn ($p) => $allStock->has($p->id));
         </table></div>
         @include('pagination',['pager'=>$history])
     </section>
+</div>
 
 @if($canEditStock)
 <div class="ui-drawer" id="drawer-stock" @if($errors->hasAny(['kind','product_id','quantity','unit_cost','supplier_id']) || ($errors->has('note') && !$errors->has('counts'))) data-open="true" @else hidden @endif role="dialog" aria-modal="true" aria-labelledby="drawer-stock-title">
@@ -265,4 +266,3 @@ $trackedProducts = $products->filter(fn ($p) => $allStock->has($p->id));
 })();
 </script>
 @endif
-</div>

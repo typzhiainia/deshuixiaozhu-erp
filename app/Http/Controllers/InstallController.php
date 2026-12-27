@@ -25,7 +25,9 @@ class InstallController
                 if (!is_string($value) || strlen($value)<10 || strlen($value)>72) $fail('密码须为 10 至 72 字节。');
             }],
         ]);
-        $file = fopen($path, 'r');
+        abort_unless(is_readable($path), 404);
+        $file = @fopen($path, 'r');
+        abort_unless($file !== false, 404);
         try {
             abort_unless(flock($file, LOCK_EX) && !User::exists(), 404);
             $grant = json_decode(stream_get_contents($file), true);
@@ -41,7 +43,9 @@ class InstallController
             });
             unlink($path);
         } finally {
-            fclose($file);
+            if (is_resource($file)) {
+                fclose($file);
+            }
         }
         return redirect('/login')->with('message','安装完成，请使用管理员账号登录。');
     }

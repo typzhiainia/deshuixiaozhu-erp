@@ -8,7 +8,7 @@ $grouped = $products->groupBy('category');
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>专属报价单 · {{ $unit->name }} · {{ $day }}</title>
-<script src="/assets/app.js?v=26" defer></script>
+<script src="/assets/app.js?v=27" defer></script>
 <style>
 body{font:15px/1.55 system-ui,-apple-system,sans-serif;margin:24px auto;max-width:980px;padding:0 16px;color:#16241c}
 .print-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;background:#f3f8f5;border:1px solid #cce0d3;border-radius:10px;margin-bottom:20px}
@@ -30,6 +30,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .src-badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;background:#e8f5ed;color:#0b6e35}
 .src-badge.is-base{background:#f1f5f9;color:#475569}
 .quote-foot{display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:24px;padding-top:12px;border-top:1px dashed #b5c9bc;font-size:13px;color:#475569}
+@media screen{.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}}
 @media print{
     body{margin:0;padding:0;max-width:none}
     .print-toolbar{display:none}
@@ -67,7 +68,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
     @forelse($grouped as $category => $items)
         <section class="cat-block">
             <h2>{{ $category }}（{{ $items->count() }} 款）</h2>
-            <table>
+            <div class="table-wrap"><table>
                 <thead>
                     <tr>
                         <th style="width:42px">序号</th>
@@ -92,7 +93,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
                     </tr>
                 @endforeach
                 </tbody>
-            </table>
+            </table></div>
         </section>
     @empty
         <p style="text-align:center;padding:36px 0;color:#52675b">当前暂无已定价的在售商品。</p>

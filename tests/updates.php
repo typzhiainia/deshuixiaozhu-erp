@@ -79,7 +79,7 @@ function fixturePackage(bool $fail): void
     $console = base_path('routes/console.php');
     $code = file_get_contents($console);
     file_put_contents($config,str_replace(config('updates.version'),$version,$original));
-    if ($fail) file_put_contents($console,str_replace("if (\$this->argument('mode') === 'verify' &&", "if (\$this->argument('mode') === 'verify') return 1;\n    if (false &&",$code));
+    if ($fail) file_put_contents($console,str_replace("if (\$mode === 'verify' &&", "if (\$mode === 'verify') return 1;\n    if (false &&",$code));
     $migration = base_path('database/migrations/2099_01_01_000000_probe.php');
     file_put_contents($migration, '<?php return new class extends Illuminate\Database\Migrations\Migration {
         public function up(): void { Illuminate\Support\Facades\DB::statement("CREATE TABLE update_probe (id INTEGER)"); }

@@ -11,8 +11,11 @@ class Money
      */
     public static function parse(mixed $value, string $field = 'amount', string $label = '金额', int $maxIntDigits = 6): int
     {
+        if ($maxIntDigits < 1 || $maxIntDigits > 15) {
+            throw new \InvalidArgumentException('maxIntDigits 须在 1 至 15 之间。');
+        }
         $maxDisplay = str_repeat('9', $maxIntDigits).'.99';
-        if (!is_scalar($value) || !preg_match('/^(\d{1,'.$maxIntDigits.'})(?:\.(\d{1,2}))?$/D', trim((string) $value), $m)) {
+        if (is_bool($value) || !is_scalar($value) || !preg_match('/^(\d{1,'.$maxIntDigits.'})(?:\.(\d{1,2}))?$/D', trim((string) $value), $m)) {
             throw ValidationException::withMessages([
                 $field => "{$label}须为 0 至 {$maxDisplay} 的数字，最多两位小数。",
             ]);

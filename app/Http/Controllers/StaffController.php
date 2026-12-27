@@ -35,7 +35,10 @@ class StaffController
                 }
                 $staff->fill(['role'=>$data['role'], 'unit_id'=>$data['unit_id'] ?? null,
                     'active'=>$data['active'], 'username'=>$data['username'], 'name'=>$data['name']]);
-                if (!empty($data['account_password'])) $staff->password = $data['account_password'];
+                if (!empty($data['account_password'])) {
+                    $staff->password = $data['account_password'];
+                    $staff->setRememberToken(null);
+                }
                 $staff->save();
                 OperationLog::record($request->user()->id, '保存岗位账号', $staff->username,
                     ['岗位'=>User::STAFF_ROLES[$staff->role], '启用'=>$staff->active]);
@@ -50,17 +53,20 @@ class StaffController
     {
         $data = $request->validate(['driver_id'=>'nullable|integer', 'version'=>'required|integer|min:1']);
         DB::transaction(function () use ($request, $id, $data) {
-            $order = DB::table('orders')->whereId($id)->lockForUpdate()->first();
-            abort_unless($order, 404);
-            if ($order->status !== 'submitted' || $order->version != $data['version']) {
-                throw ValidationException::withMessages(['driver_id'=>'订单已更新，请刷新后重新分配。']);
-            }
             $driver = null;
             if (!empty($data['driver_id'])) {
                 $driver = User::where('role','driver')->where('active',true)->lockForUpdate()->find($data['driver_id']);
                 if (!$driver) throw ValidationException::withMessages(['driver_id'=>'请选择启用的配送员。']);
             }
-            if ($order->assigned_driver_id == $driver?->id) return;
+            $order = DB::table('orders')->whereId($id)->lockForUpdate()->first();
+            abort_unless($order, 404);
+            if ($order->status !== 'submitted'
+                || $order->dispatched_at !== null
+                || in_array($order->fulfillment_method ?? 'delivery', ['express', 'pickup'], true)
+                || $order->version != $data['version']) {
+                throw ValidationException::withMessages(['driver_id'=>'订单已更新，请刷新后重新分配。']);
+            }
+            if ((int) ($order->assigned_driver_id ?? 0) === (int) ($driver?->id ?? 0)) return;
             DB::table('orders')->whereId($id)->update(['assigned_driver_id'=>$driver?->id,
                 'version'=>$order->version+1, 'updated_at'=>now()]);
             OperationLog::record($request->user()->id, '分配配送员', $order->number,

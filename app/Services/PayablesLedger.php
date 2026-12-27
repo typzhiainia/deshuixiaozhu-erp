@@ -226,6 +226,7 @@ class PayablesLedger
 
         $arReceipts = DB::table('receipts as r')->leftJoin('statements as s', 's.id', '=', 'r.statement_id')
             ->whereNull('r.voided_at')
+            ->where('r.created_at', '<', $asOf->copy()->addDay()->startOfDay()->format('Y-m-d H:i:s'))
             ->select('s.subject', 'r.unit_id', 'r.period', 'r.amount_cents', 'r.write_off_cents')
             ->cursor();
         foreach ($arReceipts as $r) {
@@ -340,6 +341,7 @@ class PayablesLedger
         $receipts = DB::table('receipts as r')
             ->leftJoin('statements as s', 's.id', '=', 'r.statement_id')
             ->whereNull('r.voided_at')
+            ->where('r.created_at', '<', $asOf->copy()->addDay()->startOfDay()->format('Y-m-d H:i:s'))
             ->where(function ($query) use ($isEntity, $id, $subjectKey) {
                 $query->where('s.subject', $subjectKey);
                 if (!$isEntity) {

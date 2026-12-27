@@ -27,11 +27,11 @@ use App\Services\SystemSettings;
         <input type="hidden" name="version" value="{{ $order->version }}">
         <label>交付方式<select name="fulfillment_method">
             @foreach(SystemSettings::FULFILLMENT_METHODS as $mKey => $mLabel)
-                <option value="{{ $mKey }}" @selected($methodKey === $mKey)>{{ $mLabel }}</option>
+                <option value="{{ $mKey }}" @selected(old('fulfillment_method', $methodKey) === $mKey)>{{ $mLabel }}</option>
             @endforeach
         </select></label>
-        <label>物流 / 承运商（选填）<input name="carrier" maxlength="60" value="{{ $order->carrier ?? '' }}" placeholder="如：顺丰速运、德邦物流"></label>
-        <label>物流运单号（选填）<input name="tracking_number" maxlength="80" value="{{ $order->tracking_number ?? '' }}" placeholder="填写快递或专线单号"></label>
+        <label>物流 / 承运商（选填）<input name="carrier" maxlength="60" value="{{ old('carrier', $order->carrier ?? '') }}" placeholder="如：顺丰速运、德邦物流"></label>
+        <label>物流运单号（选填）<input name="tracking_number" maxlength="80" value="{{ old('tracking_number', $order->tracking_number ?? '') }}" placeholder="填写快递或专线单号"></label>
         <button class="{{ $order->dispatched_at ? 'button' : 'primary' }}">{{ $order->dispatched_at ? '更新物流信息' : '开始配送 / 发货' }}</button>
     </form>
 @endif
@@ -128,7 +128,7 @@ use App\Services\SystemSettings;
 </select></label>
 <label>订货备注<textarea name="note" maxlength="500" rows="2">{{ old('note',$order->note) }}</textarea></label>
 @elseif($order->note)<p>订货备注　{{ $order->note }}</p>@endif
-@if($correcting)<label class="no-print">更正原因<input name="reason" maxlength="200" required></label>@endif
+@if($correcting)<label class="no-print">更正原因<input name="reason" maxlength="200" required value="{{ old('reason') }}"></label>@endif
 @if($editable || $deliverable)
 <div class="detail-form-actions no-print">
     <button class="primary">{{ $correcting?'保存实送更正':($deliverable?'登记实送并完成订单':'保存改单') }}</button>
@@ -153,7 +153,7 @@ use App\Services\SystemSettings;
     <h2>送货签收凭证</h2>
     @if(!empty($order->pod_photo))
         <p style="margin:6px 0 12px">
-            <a href="/orders/{{ $order->id }}/pod" target="_blank">
+            <a href="/orders/{{ $order->id }}/pod" target="_blank" rel="noopener noreferrer">
                 <img class="pod-thumb" src="/orders/{{ $order->id }}/pod" alt="送货签收照片">
             </a>
             <br><small class="muted">上传时间：{{ $order->pod_uploaded_at ? substr((string) $order->pod_uploaded_at, 0, 16) : '已留存' }}（点击查看大图）</small>

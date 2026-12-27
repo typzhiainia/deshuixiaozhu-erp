@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Billing;
+use App\Services\Money;
 use App\Services\OperationLog;
 use App\Services\Pricing;
 use App\Services\Workbook;
@@ -131,7 +132,8 @@ class Statements
     {
         abort_unless(in_array($request->user()->role, ['admin', 'finance'], true), 403);
         $data = $request->validate(['reason' => 'required|string|max:200']);
-        DB::transaction(function () use ($request, $id, $data) {
+        $proofFilesToDelete = [];
+        DB::transaction(function () use ($request, $id, $data, &$proofFilesToDelete) {
             $statement = DB::table('statements')->lockForUpdate()->find($id);
             abort_unless($statement, 404);
             $this->authorizeSubject($request, $statement->subject);
@@ -146,7 +148,7 @@ class Statements
                     }
                 })->exists();
             $proofs = Schema::hasTable('payment_proofs')
-                ? DB::table('payment_proofs')->where('statement_id', $id)->lockForUpdate()->get(['id', 'status', 'amount_cents', 'note', 'created_at'])
+                ? DB::table('payment_proofs')->where('statement_id', $id)->lockForUpdate()->get(['id', 'status', 'amount_cents', 'note', 'file_path', 'created_at'])
                 : collect();
             if ($proofs->contains('status', 'pending')) {
                 throw ValidationException::withMessages(['reason' => '存在待核销的客户付款水单，请先在应收账款页面核销或驳回后再重新打开账期。']);
@@ -154,6 +156,10 @@ class Statements
             if ($statement->invoice_path || $hasActiveReceipts) {
                 throw ValidationException::withMessages(['reason' => '已有发票或有效收款记录的对账单无法重新打开。']);
             }
+            $proofFilesToDelete = $proofs->pluck('file_path')
+                ->filter(fn ($path) => is_string($path) && str_starts_with($path, 'payment-proofs/'))
+                ->values()
+                ->all();
             DB::table('orders')->where('statement_id', $id)->update(['statement_id' => null]);
             DB::table('statements')->whereId($id)->delete();
             $details = [
@@ -168,6 +174,12 @@ class Statements
             }
             OperationLog::record($request->user()->id, '重新打开账期', $statement->name, $details);
         }, 3);
+        if ($proofFilesToDelete) {
+            $disk = Storage::disk('local');
+            foreach ($proofFilesToDelete as $filePath) {
+                $disk->delete($filePath);
+            }
+        }
         return back()->with('message', '账期已重新打开。');
     }
 
@@ -175,7 +187,7 @@ class Statements
     {
         abort_unless(in_array($request->user()->role, ['admin', 'finance'], true), 403);
         $data = $request->validate(['number' => 'required|string|max:80', 'amount' => 'required', 'pdf' => 'required|file|mimes:pdf|max:10240']);
-        $invoiceAmount = \App\Services\Quantity::parse($data['amount']);
+        $invoiceAmount = Money::parse($data['amount'], 'amount', '发票金额');
         $disk = Storage::disk('local');
         $path = $request->file('pdf')->storeAs('statement-invoices', Str::uuid().'.pdf', 'local');
         if (!$path) throw ValidationException::withMessages(['pdf' => '发票保存失败。']);

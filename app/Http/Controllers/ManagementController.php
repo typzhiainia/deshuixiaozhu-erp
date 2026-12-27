@@ -15,7 +15,6 @@ class ManagementController
         $report = BusinessAnalytics::report($period);
 
         $cutoff14 = today()->subDays(14)->toDateString();
-        $cutoff30 = today()->subDays(30)->toDateString();
         $lastOrderByUnit = \Illuminate\Support\Facades\DB::table('orders')
             ->where('status', '!=', 'cancelled')
             ->groupBy('unit_id')
@@ -66,13 +65,18 @@ class ManagementController
             ->where('m.unit_cost_cents', '>', 0)
             ->where('m.created_at', '>=', now()->subDays(90))
             ->orderByDesc('m.id')
-            ->select('m.product_id', 'm.unit_cost_cents', 'm.created_at', 'p.name', 'p.measure')
+            ->select('m.product_id', 'm.quantity', 'm.value_cents', 'm.unit_cost_cents', 'm.created_at', 'p.name', 'p.measure')
             ->get()
             ->groupBy('product_id');
         foreach ($purchaseRows as $pid => $rows) {
             if ($rows->count() < 2) continue;
             $latest = (int) $rows->first()->unit_cost_cents;
-            $priorAvg = (int) round($rows->slice(1)->avg('unit_cost_cents'));
+            $prior = $rows->slice(1);
+            $priorQty = (int) $prior->sum(fn ($r) => abs((int) $r->quantity));
+            $priorVal = (int) $prior->sum(fn ($r) => abs((int) $r->value_cents));
+            $priorAvg = $priorQty > 0
+                ? (int) round($priorVal * 100 / $priorQty)
+                : (int) round($prior->avg('unit_cost_cents'));
             if ($priorAvg > 0 && $latest > $priorAvg * 1.2) {
                 $priceSpikes[] = [
                     'name' => $rows->first()->name,

@@ -2882,12 +2882,57 @@ input:hover, select:hover, textarea:hover { border-color: #b7c6be; }
     background: rgba(15, 23, 20, .86);
     color: var(--brand-strong);
 }
+:root[data-color-scheme="dark"] .mobile-order-bar {
+    background: #17211d;
+    border-top-color: #26352f;
+    box-shadow: 0 -4px 18px rgba(0, 0, 0, .28);
+    color: #e5ece8;
+}
+:root[data-color-scheme="dark"] .stock-warning-banner {
+    background: rgba(245, 158, 11, .14);
+    border-color: rgba(245, 158, 11, .35);
+    color: #fcd34d;
+}
+:root[data-color-scheme="dark"] .stock-warning { color: #fb923c; }
+:root[data-color-scheme="dark"] .biz-alert { color: #fca5a5; }
+:root[data-color-scheme="dark"] .log-content {
+    background: #111916;
+    border-color: #26352f;
+    color: #d6e2dc;
+}
+:root[data-color-scheme="dark"] .drawer-tip {
+    background: #111916;
+    border-color: #26352f;
+    color: #a9bdb2;
+}
+:root[data-color-scheme="dark"] .tag.neutral {
+    background: rgba(148, 163, 184, .2);
+    color: #cbd5e1;
+}
+:root[data-color-scheme="dark"] .statistics-bar meter::-webkit-meter-bar {
+    background: #1f2d27;
+}
 
 /* 移动端原生 App 风格底部 Tab 导航栏（桌面端隐藏） */
 .mobile-app-tabs { display: none; }
 @media (max-width: 760px) {
     body:not(.login-page) .shell {
         padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    }
+    .catalog {
+        padding-bottom: calc(128px + env(safe-area-inset-bottom, 0px));
+    }
+    .catalog-page .shell {
+        padding-bottom: calc(128px + env(safe-area-inset-bottom, 0px));
+    }
+    .mobile-order-bar {
+        bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+        padding-bottom: 8px;
+        z-index: 30;
+    }
+    .update-prompt {
+        bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+        right: 12px;
     }
     .live-order-bar {
         bottom: calc(74px + env(safe-area-inset-bottom, 0px));

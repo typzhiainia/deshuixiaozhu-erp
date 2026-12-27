@@ -9,6 +9,11 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->alias(['role' => RequireRole::class]);
         $middleware->validateCsrfTokens(except: ['api/*']);
+        $rawProxies = app()->bound('config') ? config('trustedproxy.proxies') : null;
+        $proxies = is_string($rawProxies)
+            ? array_values(array_filter(array_map('trim', explode(',', $rawProxies)), fn (string $p) => $p !== ''))
+            : (is_array($rawProxies) ? array_values(array_filter(array_map('trim', $rawProxies), fn ($p) => is_string($p) && $p !== '')) : []);
+        $middleware->trustProxies(at: $proxies !== [] ? $proxies : []);
         $middleware->redirectGuestsTo(fn () => route('login'));
         $middleware->redirectUsersTo(fn () => route('home'));
     })

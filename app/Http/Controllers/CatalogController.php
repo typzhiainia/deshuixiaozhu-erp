@@ -20,6 +20,7 @@ class CatalogController
             'view' => 'nullable|in:all,frequent,favorites',
             'plan' => 'nullable|integer|min:1',
             'edit_plan' => 'nullable|integer|min:1',
+            'repeat' => 'nullable|integer|min:1',
         ]);
         $user = $request->user();
         $unit = DB::table('units')->find($user->unit_id);
@@ -57,7 +58,7 @@ class CatalogController
             ->where('o.unit_id', $unit->id)->where('o.status', '!=', 'cancelled')->where('l.requested', '>', 0)
             ->groupBy('l.product_id')->selectRaw('l.product_id, COUNT(*) AS frequency')->pluck('frequency', 'l.product_id');
 
-        $repeat = $request->filled('repeat') ? OrderRecords::findFor($user, (int) $request->query('repeat')) : null;
+        $repeat = isset($data['repeat']) ? OrderRecords::findFor($user, (int) $data['repeat']) : null;
         $quantities = $repeat
             ? DB::table('order_lines')->where('order_id', $repeat->id)->pluck('requested', 'product_id')->map(fn ($value) => Quantity::show($value))
             : collect();
@@ -97,6 +98,7 @@ class CatalogController
 
     public function productImage(string $file)
     {
+        abort_unless(preg_match('/^[a-f0-9-]{36}\.(?:jpg|jpeg|png|webp)$/iD', $file) === 1, 404);
         $extension = strtolower(pathinfo($file, PATHINFO_EXTENSION));
         $types = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
         abort_unless(isset($types[$extension]), 404);

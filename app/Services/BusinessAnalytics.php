@@ -147,8 +147,8 @@ class BusinessAnalytics
                     'missing_lines' => 0,
                 ];
             }
-            $products[$pid]['sold_qty'] += (int) $line->actual;
             if ($matched) {
+                $products[$pid]['sold_qty'] += (int) $line->actual;
                 $products[$pid]['revenue_cents'] += $rev;
                 $products[$pid]['tax_cents'] += $tax;
                 $products[$pid]['net_revenue_cents'] += $net;
@@ -175,7 +175,7 @@ class BusinessAnalytics
             }
         }
 
-        // 售后退货 / 质量扣款（冲减收入、税额与毛利，与月度应收口径保持一致）
+        // 售后退货 / 质量扣款（冲减收入、税额与毛利；退回可用库存的同步冲减对应出库成本，避免毛利虚亏）
         if (\Illuminate\Support\Facades\Schema::hasTable('return_orders')) {
             $returnRows = DB::table('return_orders as r')
                 ->join('units as u', 'u.id', '=', 'r.unit_id')
@@ -183,18 +183,40 @@ class BusinessAnalytics
                 ->whereNull('r.voided_at')
                 ->where('r.occurred_on', '>=', $trendStart->toDateString())
                 ->where('r.occurred_on', '<', $monthEnd->toDateString())
-                ->select('r.occurred_on', 'r.unit_id', 'u.name as unit_name', 'r.product_id', 'r.product_name', 'r.measure', 'r.quantity', 'r.amount_cents', 'p.spec', 'p.tax_rate_bp')
-                ->cursor();
+                ->select('r.occurred_on', 'r.unit_id', 'u.name as unit_name', 'r.product_id', 'r.product_name', 'r.measure', 'r.quantity', 'r.amount_cents', 'r.token', 'r.disposition', 'p.spec', 'p.tax_rate_bp')
+                ->get();
+
+            $restockTokens = [];
+            foreach ($returnRows as $ret) {
+                if (($ret->disposition ?? '') === 'restock' && !empty($ret->token)) {
+                    $restockTokens[] = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(md5($ret->token.':restock'), 4));
+                }
+            }
+            $restockCosts = $restockTokens
+                ? DB::table('stock_movements')
+                    ->where('kind', 'return_in')
+                    ->whereIn('token', $restockTokens)
+                    ->pluck('value_cents', 'token')
+                : collect();
+
             foreach ($returnRows as $ret) {
                 $rPeriod = substr((string) $ret->occurred_on, 0, 7);
                 $gross = (int) $ret->amount_cents;
                 $tax = Billing::splitTax($gross, (int) ($ret->tax_rate_bp ?? 0))[1];
                 $net = $gross - $tax;
+                $returnedCost = 0;
+                if (($ret->disposition ?? '') === 'restock' && !empty($ret->token)) {
+                    $moveToken = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(md5($ret->token.':restock'), 4));
+                    if ($restockCosts->has($moveToken)) {
+                        $returnedCost = (int) $restockCosts->get($moveToken);
+                    }
+                }
                 if (isset($trend[$rPeriod])) {
                     $trend[$rPeriod]['revenue_cents'] -= $gross;
                     $trend[$rPeriod]['tax_cents'] -= $tax;
                     $trend[$rPeriod]['net_revenue_cents'] -= $net;
-                    $trend[$rPeriod]['gross_profit_cents'] -= $net;
+                    $trend[$rPeriod]['cost_cents'] -= $returnedCost;
+                    $trend[$rPeriod]['gross_profit_cents'] -= ($net - $returnedCost);
                 }
                 if ($rPeriod !== $period) {
                     continue;
@@ -203,6 +225,7 @@ class BusinessAnalytics
                 $summary['revenue_cents'] -= $gross;
                 $summary['tax_cents'] -= $tax;
                 $summary['net_revenue_cents'] -= $net;
+                $summary['cost_cents'] -= $returnedCost;
 
                 $uid = (int) $ret->unit_id;
                 if (!isset($customers[$uid])) {
@@ -224,7 +247,8 @@ class BusinessAnalytics
                 $customers[$uid]['revenue_cents'] -= $gross;
                 $customers[$uid]['tax_cents'] -= $tax;
                 $customers[$uid]['net_revenue_cents'] -= $net;
-                $customers[$uid]['profit_cents'] -= $net;
+                $customers[$uid]['cost_cents'] -= $returnedCost;
+                $customers[$uid]['profit_cents'] -= ($net - $returnedCost);
 
                 if ($ret->product_id) {
                     $pid = (int) $ret->product_id;
@@ -250,17 +274,18 @@ class BusinessAnalytics
                     $products[$pid]['revenue_cents'] -= $gross;
                     $products[$pid]['tax_cents'] -= $tax;
                     $products[$pid]['net_revenue_cents'] -= $net;
-                    $products[$pid]['gross_profit_cents'] -= $net;
+                    $products[$pid]['cost_cents'] -= $returnedCost;
+                    $products[$pid]['gross_profit_cents'] -= ($net - $returnedCost);
                 }
             }
         }
 
-        // 库存净损耗（跨 6 个月趋势 + 当月分商品）
+        // 库存净损耗（跨 6 个月趋势 + 当月分商品；包含历史 return_loss 流水，新退货报损不再生成库存扣减流水以避免与销售成本重复计入）
         $shrinkMovements = DB::table('stock_movements as m')
             ->join('products as p', 'p.id', '=', 'm.product_id')
             ->where('m.created_at', '>=', $trendStart)
             ->where('m.created_at', '<', $monthEnd)
-            ->whereIn('m.kind', ['loss', 'short', 'gain'])
+            ->whereIn('m.kind', ['loss', 'short', 'gain', 'return_loss'])
             ->select('m.product_id', 'm.quantity', 'm.value_cents', 'm.created_at', 'p.name', 'p.spec', 'p.measure')
             ->cursor();
         foreach ($shrinkMovements as $m) {
@@ -430,7 +455,7 @@ class BusinessAnalytics
         }
 
         if (\Illuminate\Support\Facades\Schema::hasColumn('units', 'discount_bp')) {
-            $discountedUnits = DB::table('units')->where('discount_bp', '<', 10000)->get(['id', 'name', 'discount_bp']);
+            $discountedUnits = DB::table('units')->where('discount_bp', '>', 0)->where('discount_bp', '<', 10000)->get(['id', 'name', 'discount_bp']);
             foreach ($discountedUnits as $u) {
                 $bp = (int) $u->discount_bp;
                 foreach ($stocks as $pid => $item) {

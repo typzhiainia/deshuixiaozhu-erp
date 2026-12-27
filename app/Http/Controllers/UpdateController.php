@@ -91,8 +91,7 @@ class UpdateController
         ];
         Updater::write('notice', $notice);
 
-        $history = Updater::read('history');
-        array_unshift($history, [
+        Updater::appendHistory([
             'finished' => $notice['published_at'],
             'from' => config('updates.version'),
             'tag' => 'V'.$notice['version'],
@@ -100,7 +99,6 @@ class UpdateController
             'stage' => '已向在线端推送更新提醒',
             'detail' => $notice['notes'] ?: null,
         ]);
-        Updater::write('history', array_slice($history, 0, 100));
 
         return redirect('/admin/updates')->with('message', '已发布新版本提醒，在线用户将收到「立即刷新」弹窗。');
     }

@@ -7,7 +7,7 @@ class Quantity
 {
     public static function parse(mixed $value): int
     {
-        if (!is_scalar($value) || !preg_match('/^(\d{1,6})(?:\.(\d{1,2}))?$/D', (string)$value, $m)) {
+        if (is_bool($value) || !is_scalar($value) || !preg_match('/^(\d{1,6})(?:\.(\d{1,2}))?$/D', trim((string)$value), $m)) {
             throw ValidationException::withMessages(['items'=>'数量须为 0 至 999999.99 的数字，最多两位小数。']);
         }
         return (int)$m[1]*100 + (int)str_pad($m[2] ?? '',2,'0');

@@ -147,7 +147,7 @@ $ready = $newer && !empty($latest['ready']) && !empty($latest['digest']) && $che
                 <td><strong>{{ $row['tag'] ?? '—' }}</strong> <small class="muted">(原 V{{ $row['from'] ?? $current }})</small></td>
                 <td>{{ is_numeric($row['actor'] ?? null) ? '#'.$row['actor'] : ($row['actor'] ?? '—') }}</td>
                 <td><span class="tag {{ !empty($row['failed']) ? 'cancelled' : 'delivered' }}">{{ $row['stage'] ?? '已完成' }}</span></td>
-                <td class="muted">{{ $row['backup'] ?? ($row['detail'] ?? '—') }}@if(!empty($row['backup']) && !empty($row['detail'])) · {{ $row['detail'] }}@endif</td>
+                <td class="muted">{{ ($row['backup'] ?? '') ?: (($row['detail'] ?? '') ?: '—') }}@if(!empty($row['backup']) && !empty($row['detail'])) · {{ $row['detail'] }}@endif</td>
             </tr>
         @empty
             <tr><td colspan="5">暂无升级或发版推送记录。</td></tr>

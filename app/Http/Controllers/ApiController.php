@@ -86,7 +86,7 @@ class ApiController
 
     private function paginateParams(Request $request, int $default = 100, int $max = 500): array
     {
-        $page = max(1, (int) $request->query('page', 1));
+        $page = min(10000, max(1, (int) $request->query('page', 1)));
         $perPage = (int) $request->query('per_page', $default);
         if ($perPage <= 0) {
             $perPage = $default;
@@ -172,7 +172,7 @@ class ApiController
         $query = DB::table('orders')
             ->when(is_string($day) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $day), fn ($q) => $q->where('delivery_date', $day))
             ->when(is_string($status) && in_array($status, ['submitted', 'delivered', 'cancelled'], true), fn ($q) => $q->where('status', $status))
-            ->when(is_numeric($unitId), fn ($q) => $q->where('unit_id', (int) $unitId));
+            ->when(ctype_digit((string) $unitId), fn ($q) => $q->where('unit_id', (int) $unitId));
         $total = (clone $query)->count();
         $items = $query->latest('id')
             ->forPage($page, $perPage)
@@ -210,7 +210,7 @@ class ApiController
             'token' => 'required|uuid',
             'note' => 'nullable|string|max:500',
             'items' => 'required|array|min:1|max:200',
-            'items.*.product_id' => 'required|integer|exists:products,id',
+            'items.*.product_id' => 'required|distinct|integer|exists:products,id',
             'items.*.quantity' => ['required', 'numeric', 'min:0.01', 'max:999999.99', 'decimal:0,2'],
         ]);
 
@@ -269,7 +269,7 @@ class ApiController
                     ]];
                 }
 
-                $number = 'API-'.str_replace('-', '', $data['delivery_date']).'-'.strtoupper(Str::random(4));
+                $number = 'API-'.str_replace('-', '', $data['delivery_date']).'-'.strtoupper(Str::random(8));
                 $id = DB::table('orders')->insertGetId([
                     'number' => $number,
                     'unit_id' => $unit->id,

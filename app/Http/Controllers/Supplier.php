@@ -130,6 +130,7 @@ class Supplier
         ]);
         DB::transaction(function () use ($data, $request) {
             $unit = DB::table('units')->lockForUpdate()->find($data['unit_id']);
+            abort_unless($unit, 404);
             $next = $data['billing_entity_id'] ?? null;
             DB::table('units')->whereId($unit->id)->update(['billing_entity_id' => $next]);
             OperationLog::record($request->user()->id, '修改结算主体', $unit->name, [
@@ -177,7 +178,8 @@ class Supplier
         $price = \App\Services\Money::parse($data['price'], 'price', '合同单价');
         DB::transaction(function () use ($keys, $price, $request, $data) {
             $unit = DB::table('units')->lockForUpdate()->find($keys['unit_id']);
-            $old = DB::table('contract_prices')->where($keys)->value('price_cents');
+            abort_unless($unit, 404);
+            $old = DB::table('contract_prices')->where($keys)->lockForUpdate()->value('price_cents');
             DB::table('contract_prices')->updateOrInsert($keys, ['price_cents' => $price]);
             OperationLog::record($request->user()->id, '维护合同价', $unit->name, $keys + [
                 '原单价（分）' => $old, '新单价（分）' => $price, '原因' => $data['reason'],
@@ -331,13 +333,13 @@ class Supplier
             throw ValidationException::withMessages(['file' => '表头需包含「商品ID」、「商品编码(SKU)」或「商品名称」列。']);
         }
 
-        $unitsByName = DB::table('units')->get(['id', 'name'])->keyBy(fn ($u) => mb_strtolower($u->name));
+        $unitsByName = DB::table('units')->get(['id', 'name'])->groupBy(fn ($u) => mb_strtolower($u->name));
         $defaultUnit = !empty($data['unit_id']) ? DB::table('units')->find($data['unit_id']) : null;
         $defaultDate = $data['effective_on'] ?? null;
 
         $products = DB::table('products')->get(['id', 'sku', 'name', 'spec', 'measure']);
         $productsById = $products->keyBy('id');
-        $productsBySku = $products->filter(fn ($p) => !empty($p->sku))->keyBy(fn ($p) => mb_strtolower($p->sku));
+        $productsBySku = $products->filter(fn ($p) => !empty($p->sku))->groupBy(fn ($p) => mb_strtolower($p->sku));
         $productsByTuple = [];
         $productsByName = [];
         foreach ($products as $p) {
@@ -365,11 +367,14 @@ class Supplier
 
             $unitName = $read('unit');
             if ($unitName !== '') {
-                $unit = $unitsByName->get(mb_strtolower($unitName));
-                if (!$unit) {
+                $unitMatches = $unitsByName->get(mb_strtolower($unitName));
+                if (!$unitMatches || $unitMatches->isEmpty()) {
                     throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：未找到采购单位“{$unitName}”。"]);
                 }
-                $unitId = (int) $unit->id;
+                if ($unitMatches->count() > 1) {
+                    throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：采购单位“{$unitName}”存在多个大小写重复记录，请先清理后再导入。"]);
+                }
+                $unitId = (int) $unitMatches->first()->id;
             } elseif ($defaultUnit) {
                 $unitId = (int) $defaultUnit->id;
             } else {
@@ -397,11 +402,14 @@ class Supplier
                 }
                 $productId = (int) $pidText;
             } elseif ($skuText !== '') {
-                $skuMatch = $productsBySku->get(mb_strtolower($skuText));
-                if (!$skuMatch) {
+                $skuMatches = $productsBySku->get(mb_strtolower($skuText));
+                if (!$skuMatches || $skuMatches->isEmpty()) {
                     throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：商品编码(SKU)“{$skuText}”不存在。"]);
                 }
-                $productId = (int) $skuMatch->id;
+                if ($skuMatches->count() > 1) {
+                    throw ValidationException::withMessages(['file' => "第 {$lineNo} 行：商品编码(SKU)“{$skuText}”存在多个大小写重复记录，请改用商品ID匹配。"]);
+                }
+                $productId = (int) $skuMatches->first()->id;
             } else {
                 $pName = $read('name');
                 $pSpec = $read('spec');
@@ -495,12 +503,8 @@ class Supplier
         $expiresOn = !empty($data['expires_on']) ? $data['expires_on'] : null;
         $path = null;
         $disk = Storage::disk('local');
-        if ($request->hasFile('pdf')) {
-            $path = $request->file('pdf')->storeAs('batch-documents', Str::uuid().'.pdf', 'local');
-            if (!$path) throw ValidationException::withMessages(['pdf' => '凭证保存失败。']);
-        }
         try {
-            DB::transaction(function () use ($request, $id, $data, $qty, $expiresOn, $path) {
+            DB::transaction(function () use ($request, $id, $data, $qty, $expiresOn, &$path) {
                 $order = $this->editableOrder($request, $id);
                 $line = DB::table('order_lines')->where('order_id', $id)->where('requested', '>', 0)->find($data['line_id']);
                 abort_unless($line, 404);
@@ -515,6 +519,10 @@ class Supplier
                 }
                 if ($expiresOn !== null && $expiresOn < $order->delivery_date) {
                     throw ValidationException::withMessages(['expires_on' => '有效期不得早于送货日期。']);
+                }
+                if ($request->hasFile('pdf')) {
+                    $path = $request->file('pdf')->storeAs('batch-documents', Str::uuid().'.pdf', 'local');
+                    if (!$path) throw ValidationException::withMessages(['pdf' => '凭证保存失败。']);
                 }
                 $record = ['order_line_id' => $line->id, 'lot' => $data['lot'], 'quantity' => $qty,
                     'expires_on' => $expiresOn, 'document_path' => $path];
@@ -562,7 +570,7 @@ class Supplier
         $path = DB::table('delivery_batches')->join('order_lines', 'order_lines.id', '=', 'delivery_batches.order_line_id')
             ->whereIn('order_lines.order_id', OrderRecords::visibleTo($request->user())->select('id'))
             ->where('delivery_batches.id', $id)->value('document_path');
-        abort_unless($path && Storage::disk('local')->exists($path), 404);
+        abort_unless($path && str_starts_with($path, 'batch-documents/') && !str_contains($path, '..') && Storage::disk('local')->exists($path), 404);
         return Storage::disk('local')->download($path, '批次凭证-'.$id.'.pdf');
     }
 }

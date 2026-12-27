@@ -218,7 +218,7 @@ class ProcurementReportController
 
         $categoryOrder = array_flip(ProductOrder::categories());
 
-        $summary = $rows->groupBy(fn ($r) => json_encode([$r->product_id, $r->name, $r->spec, $r->measure]))
+        $summary = $rows->groupBy('product_id')
             ->map(function ($lines) use ($allProducts, $stocks, $ordersById, $pendingDemandByProduct) {
                 $first = $lines->first();
                 $prod = $allProducts->get($first->product_id);
@@ -228,6 +228,7 @@ class ProcurementReportController
                 $safety = (int) ($prod->safety_stock ?? 0);
                 $pendingDemand = (int) ($pendingDemandByProduct[$first->product_id] ?? 0);
                 $gap = max(0, $pendingDemand + $safety - $currentBalance);
+                $measure = $prod->measure ?? $first->measure;
 
                 // Aggregate customer allocations for warehouse picklist
                 $allocMap = [];
@@ -241,12 +242,17 @@ class ProcurementReportController
                 $allocParts = [];
                 foreach ($allocMap as $customer => $qty) {
                     $allocList[] = ['customer' => $customer, 'quantity' => $qty];
-                    $allocParts[] = $customer.' '.Quantity::show($qty).$first->measure;
+                    $allocParts[] = $customer.' '.Quantity::show($qty).$measure;
                 }
 
                 $line = clone $first;
+                if ($prod) {
+                    $line->name = $prod->name;
+                    $line->spec = $prod->spec;
+                    $line->measure = $prod->measure;
+                }
                 $line->category = $prod->category ?? '其他';
-                $line->sku = $first->sku ?: ($prod->sku ?? '');
+                $line->sku = ($prod->sku ?? '') ?: ($first->sku ?? '');
                 $line->total = (int) $lines->sum('requested');
                 $line->pending_demand = $pendingDemand;
                 $line->tracked = $tracked;

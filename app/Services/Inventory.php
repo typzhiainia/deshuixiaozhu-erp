@@ -50,11 +50,14 @@ class Inventory
             if (DB::table('stock_movements')->where('token',$data['token'])->lockForUpdate()->first()) return;
             $last = self::latest($product->id);
             $kind = $data['kind'];
+            if ($kind === 'return_loss') {
+                throw ValidationException::withMessages(['kind' => '退货报损不再扣减可售库存（发货时已出库计入成本），请直接登记售后退货单。']);
+            }
             if ($kind === 'purchase' && !$product->active) {
                 throw ValidationException::withMessages(['product_id' => '已下架商品不能采购入库，请先在基础设置恢复可订。']);
             }
             $in = in_array($kind,self::INBOUND,true);
-            $price = $in ? Quantity::parse($data['unit_cost']) : null;
+            $price = $in ? Money::parse($data['unit_cost'], 'unit_cost', '入库单价') : null;
             $qty = Quantity::parse($data['quantity']);
             if ($kind === 'opening' && $last) {
                 throw ValidationException::withMessages(['kind'=>'已有库存记录，不能重复登记期初。']);
